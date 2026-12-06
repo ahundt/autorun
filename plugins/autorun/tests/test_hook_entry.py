@@ -1937,20 +1937,89 @@ class TestUVCompatibility:
 # =============================================================================
 
 
+def cache_version_dirs(cache_root: Path) -> list[Path]:
+    """Every installed version under a Claude ``ar`` cache root, either layout.
+
+    The installer writes two layouts on purpose (``installer/claude.py:from_checkout``):
+    a checkout install copies the whole plugin directory, ``pyproject.toml``
+    included; the installed ``autorun`` command (the PyPI route) copies the
+    built package, which has no project file, and its hooks run the cache's
+    own ``.venv`` interpreter. ``runtime.hook_command`` and
+    ``runtime.probe_hook_runtime`` choose between them by that file, so a
+    wheel cache must never be given one. Both layouts carry the manifest.
+    """
+    if not cache_root.is_dir():
+        return []
+    return sorted(
+        d for d in cache_root.iterdir()
+        if d.is_dir() and (d / ".claude-plugin" / "plugin.json").is_file()
+    )
+
+
+def deprecated_uv_fields_in_cache(version_dirs: list[Path]) -> list[str]:
+    """Deprecated ``[tool.uv]`` fields in checkout-layout caches.
+
+    A wheel-layout cache has no ``pyproject.toml``, so uv never reads one
+    there and there is nothing to go stale.
+    """
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    deprecated_fields = {"default-extras"}
+    errors = []
+    for version_dir in version_dirs:
+        pyproject_path = version_dir / "pyproject.toml"
+        if not pyproject_path.is_file():
+            continue
+        with open(pyproject_path, "rb") as f:
+            data = tomllib.load(f)
+        found = deprecated_fields & set(data.get("tool", {}).get("uv", {}).keys())
+        if found:
+            errors.append(f"  {pyproject_path}: deprecated fields {sorted(found)}")
+    return errors
+
+
+class TestCacheVersionDiscovery:
+    """Both cache layouts count as installed; only a checkout cache is parsed."""
+
+    def _version(self, root: Path, name: str, *, pyproject: str | None) -> Path:
+        d = root / name
+        (d / ".claude-plugin").mkdir(parents=True)
+        (d / ".claude-plugin" / "plugin.json").write_text('{"name": "ar"}', encoding="utf-8")
+        if pyproject is not None:
+            (d / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        return d
+
+    def test_wheel_layout_cache_is_found_and_has_nothing_to_check(self, tmp_path):
+        wheel = self._version(tmp_path, "1.0.0rc5", pyproject=None)
+        assert cache_version_dirs(tmp_path) == [wheel]
+        assert deprecated_uv_fields_in_cache([wheel]) == []
+
+    def test_checkout_layout_cache_is_checked(self, tmp_path):
+        stale = self._version(
+            tmp_path, "1.0.0rc5", pyproject='[tool.uv]\ndefault-extras = ["pdf"]\n'
+        )
+        assert cache_version_dirs(tmp_path) == [stale]
+        assert deprecated_uv_fields_in_cache([stale]) == [
+            f"  {stale / 'pyproject.toml'}: deprecated fields ['default-extras']"
+        ]
+
+    def test_directory_without_manifest_is_not_a_version(self, tmp_path):
+        (tmp_path / "leftover").mkdir()
+        (tmp_path / ".autorun-install.lock").write_text("", encoding="utf-8")
+        assert cache_version_dirs(tmp_path) == []
+        assert cache_version_dirs(tmp_path / "missing") == []
+
+
 class TestCacheSync:
-    """Verify source and cache pyproject.toml stay in sync.
+    """Verify a checkout-layout cache's pyproject.toml has no deprecated fields.
 
     When the plugin cache has a stale pyproject.toml with deprecated fields,
     hooks fail even though the source is fixed. This test catches the case
     where a developer fixes the source but forgets to update the cache.
     """
-
-    def _get_cache_versions(self):
-        """Find installed cache versions."""
-        cache_root = real_home() / ".claude" / "plugins" / "cache" / "autorun" / "ar"
-        if not cache_root.exists():
-            return []
-        return [d for d in cache_root.iterdir() if d.is_dir() and (d / "pyproject.toml").exists()]
 
     @pytest.mark.e2e
     @pytest.mark.skipif(not live_install_checks_enabled(), reason=LIVE_INSTALL_CHECKS_SKIP)
@@ -1961,38 +2030,20 @@ class TestCacheSync:
         actually loads at runtime. Even if the source is fixed, a stale
         cache causes hook errors.
         """
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib  # type: ignore[no-redef]
-
-        versions = self._get_cache_versions()
+        cache_root = real_home() / ".claude" / "plugins" / "cache" / "autorun" / "ar"
+        versions = cache_version_dirs(cache_root)
         if not versions:
             live_install_missing(
                 "The Claude plugin cache",
                 "uv run --project plugins/autorun python -m autorun --install ar --force --claude",
             )
 
-        deprecated_fields = {"default-extras"}
-        errors = []
-
-        for version_dir in versions:
-            pyproject_path = version_dir / "pyproject.toml"
-            with open(pyproject_path, "rb") as f:
-                data = tomllib.load(f)
-            uv_config = data.get("tool", {}).get("uv", {})
-            found = deprecated_fields & set(uv_config.keys())
-            if found:
-                errors.append(
-                    f"  {pyproject_path}: deprecated fields {found}\n"
-                    f"  Fix: Copy source pyproject.toml to cache, or reinstall plugin"
-                )
-
-        assert len(errors) == 0, (
+        errors = deprecated_uv_fields_in_cache(versions)
+        assert not errors, (
             "Plugin cache has deprecated [tool.uv] fields that cause hook errors:\n"
             + "\n".join(errors) + "\n\n"
             f"Source: {PLUGIN_ROOT / 'pyproject.toml'}\n"
-            f"Run: cp {PLUGIN_ROOT / 'pyproject.toml'} <cache_path>/pyproject.toml"
+            "Run: uv run --project plugins/autorun python -m autorun --install ar --force --claude"
         )
 
 
