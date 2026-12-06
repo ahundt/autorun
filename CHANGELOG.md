@@ -9,7 +9,7 @@ marketplace itself carries a separate `version` field.
 
 ## [Unreleased]
 
-## [1.0.0rc5] - 2026-11-20
+## [1.0.0rc5] - 2026-12-06
 
 1.0.0rc5 fixes defects found in 1.0.0rc4. The most serious: an
 uninstall or upgrade could delete files you had added inside a skill or
