@@ -352,7 +352,7 @@ Settings live in `~/.autorun/task-lifecycle.config.json`. [docs/TASK_TRACKING.md
 | `/ar:cache` | hold or warn before a prompt re-writes an expired prompt cache (options below) |
 | `/ar:restart-daemon` | restart the daemon for this install |
 
-`/ar:cache` checks expired prompt caches of 100,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code hold by default; prompts T3 Code marks as sent by another agent or a scheduled task are never held. Other entrypoints and harnesses warn when cache data is available. A guessed lifetime holds only after twice a backend-specific guess (OpenAI-backed records: 2 hours). In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
+`/ar:cache` checks expired prompt caches of 100,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code hold by default; prompts T3 Code marks as sent by another agent or a scheduled task are never held. Other entrypoints and harnesses, Codex included, warn when cache data is available; `/ar:cache on` makes Codex hold. A guessed lifetime holds only after twice a backend-specific guess (OpenAI-backed records: 2 hours). In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
 
 Send the same text again to proceed once, or run `/ar:cache ok`, which sends the held prompt in its own request (on Claude Code a slash command is itself a model request).
 

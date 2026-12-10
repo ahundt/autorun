@@ -119,7 +119,7 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | Harness | Cache data in its session records | Result |
 | --- | --- | --- |
 | Claude Code | yes, with the lifetime written | terminal, desktop app and T3 Code hold by default; other entrypoints warn unless you opt in with `/ar:cache on` |
-| Codex | no; usage is in `event_msg` records autorun does not read | silent |
+| Codex | yes, in the rollout's `token_count` events, with no lifetime | warns, assuming 1 hour (Codex is OpenAI-backed); a compaction clears the reading until the next response. Hook input does not say whether a person typed the prompt (T3 Code's delegated Codex threads send agent-written prompts), so it holds only after `/ar:cache on`, and then only after 2 idle hours |
 | Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
 | Gemini CLI, Qwen Code | not confirmed | warns when cache data is found, using the same lifetime rule; never blocks |
 | Antigravity, OpenCode | no: Antigravity keeps conversations in SQLite with protobuf blobs; the OpenCode plugin passes no transcript | silent |

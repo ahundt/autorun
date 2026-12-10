@@ -183,7 +183,7 @@ blocker that is still open, a row a fork inherited). Keep it that way:
   with the decision. Reuse `latest_transcript_prompt` and
   `plugins._transcript_policy_context` with `resolve_prompt_author`; never add
   a second parser. The Codex `response_item` user shape is covered by
-  `tests/fixtures/cache_expiry/codex_rollout_no_usable_record.jsonl`.
+  `tests/fixtures/cache_expiry/codex_rollout_idle_2h_250k_tokens.jsonl`.
   A missing prompt identity refuses a new awaiting-user marker. Missing
   transcript evidence or a legacy decision without that identity makes the
   task actionable for Stop and prints why; it cannot stay silently exempt.

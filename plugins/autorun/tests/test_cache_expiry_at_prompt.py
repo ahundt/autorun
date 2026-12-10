@@ -60,7 +60,7 @@ FRESH_1H = FIXTURES / "claude_1h_lifetime_idle_30m_250k_tokens.jsonl"
 EXPIRED_5M = FIXTURES / "claude_5m_lifetime_idle_10m_250k_tokens.jsonl"
 SMALL_EXPIRED_1H = FIXTURES / "claude_1h_lifetime_idle_2h_20k_tokens.jsonl"
 PI_NO_LIFETIME = FIXTURES / "pi_no_lifetime_idle_2h_250k_tokens.jsonl"
-CODEX_ROLLOUT = FIXTURES / "codex_rollout_no_usable_record.jsonl"
+CODEX_ROLLOUT = FIXTURES / "codex_rollout_idle_2h_250k_tokens.jsonl"
 NO_USAGE = FIXTURES / "claude_no_usage_record.jsonl"
 # Built at test time: a repository test forbids tracked binary files.
 UNREADABLE_BYTES = (
@@ -182,7 +182,7 @@ def test_prompt_time_blocks_exactly_the_expired_large_contexts(clock, tmp_path):
         "claude 5m lifetime, idle 10m, 250k": ("claude", EXPIRED_5M),
         "claude 1h lifetime, idle 2h, 20k": ("claude", SMALL_EXPIRED_1H),
         "pi, no lifetime, no age set": ("pi", PI_NO_LIFETIME),
-        "codex rollout, no usable record": ("codex", CODEX_ROLLOUT),
+        "codex rollout, idle 2h, 250k": ("codex", CODEX_ROLLOUT),
         "claude, no usage record": ("claude", NO_USAGE),
         "claude, unreadable bytes": ("claude", tmp_path / "unreadable_transcript.jsonl"),
     }
@@ -203,6 +203,7 @@ def test_prompt_time_blocks_exactly_the_expired_large_contexts(clock, tmp_path):
     expected = {label: "pass" for label in runs}
     expected["claude 1h lifetime, idle 2h, 250k"] = "block"
     expected["claude 5m lifetime, idle 10m, 250k"] = "block"
+    expected["codex rollout, idle 2h, 250k"] = "block"  # an assumed 1 h, idle twice that
     assert outcomes == expected
 
 
@@ -937,7 +938,7 @@ def test_default_hold_follows_the_forwarded_entrypoint(clock, monkeypatch, capsy
     else:
         monkeypatch.setenv(env_name, entrypoint)
 
-    transcript = PI_NO_LIFETIME if cli_type == "pi" else EXPIRED_1H
+    transcript = {"pi": PI_NO_LIFETIME, "codex": CODEX_ROLLOUT}.get(cli_type, EXPIRED_1H)
     payload = {
         "session_id": f"cache-entrypoint-{uuid.uuid4().hex}",
         "hook_event_name": "UserPromptSubmit",
@@ -1237,6 +1238,53 @@ def test_an_openai_backed_pi_record_assumes_one_hour_not_five_minutes(clock, tmp
     late = armed(openai_copy(None), "pi").prompt("Continue with the refactor.")
     assert not blocked(late), late
     assert "assuming a 1 h lifetime" in text_of(late), late
+
+
+def _codex_rollout(tmp_path: Path, idle_minutes: int | None = None, compacted: bool = False) -> Path:
+    """The Codex fixture, its last response `idle_minutes` before NOW, optionally
+    followed by what Codex 0.174 writes on compaction: a `compacted` item and a
+    `token_count` reporting 0 input."""
+    rows = [json.loads(line) for line in CODEX_ROLLOUT.read_text().splitlines()]
+    if idle_minutes is not None:
+        stamp = datetime.fromtimestamp(NOW - idle_minutes * 60, timezone.utc).isoformat()
+        for row in rows[3:]:
+            row["timestamp"] = stamp
+    if compacted:
+        info = rows[-1]["payload"]["info"]
+        zero = {key: 0 for key in info["last_token_usage"]}
+        rows.append({"timestamp": "2026-11-11T10:01:00.000Z", "type": "compacted",
+                     "payload": {"message": "", "replacement_history": []}})
+        rows.append({"timestamp": "2026-11-11T10:01:00.010Z", "type": "event_msg", "payload": {
+            "type": "token_count", "info": {**info, "last_token_usage": zero}}})
+    path = tmp_path / f"codex_{idle_minutes}_{compacted}.jsonl"
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    return path
+
+
+def test_codex_reads_its_rollout_token_count(clock):
+    """`input_tokens` already holds the cached tokens, so it is the whole context."""
+    from autorun import cache_guard
+
+    reading = cache_guard._read_jsonl_tail(str(CODEX_ROLLOUT), max_bytes=65536, cli="codex")
+    assert reading is not None
+    assert (reading.total_input_tokens, reading.cache_read_tokens, reading.cache_creation_tokens) == (250_000, 247_997, 0)
+    assert reading.cache_age_seconds == 2 * 3600 and reading.cache_lifetime_seconds is None
+    assert reading.assumed_lifetime_seconds == CONFIG["cache_guard_openai_assumed_lifetime_seconds"]
+
+
+@pytest.mark.parametrize(("idle_minutes", "compacted", "mode", "expected"), [
+    (None, False, None, "notice"),  # no entrypoint tells a typed Codex prompt from an agent's
+    (None, False, "on", "hold"),    # idle 2 h, twice the assumed 1 h
+    (40, False, "on", "silent"),
+    (None, True, "on", "silent"),   # compaction: no reading until the next response
+])
+def test_codex_prompt_after_expiry(clock, tmp_path, idle_minutes, compacted, mode, expected):
+    transcript = _codex_rollout(tmp_path, idle_minutes, compacted)
+    session = armed(transcript, "codex", mode) if mode else Session("codex", transcript)
+    response = session.prompt("Continue with the refactor.")
+    assert outcome(response) == expected, response
+    if expected == "notice":
+        assert "assuming a 1 h lifetime" in text_of(response), response
 
 
 def test_a_guessed_lifetime_never_holds_a_prompt_even_where_holding_works(clock, tmp_path):
