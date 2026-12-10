@@ -13,10 +13,12 @@ prompt as the user's message for this turn; this command needs no reply.
 ## What you see
 
 Autorun holds prompts by default in the Claude Code terminal, the Claude
-desktop app and T3 Code when they would re-write an expired cache of 100,000
-tokens or more. Prompts T3 Code marks as sent by another agent or a scheduled
-task (`[T3 Code: ...`) are never held. Other SDK hosts, unknown entrypoints
-and other harnesses only warn by default when cache data is available.
+desktop app, T3 Code, and the Pi and Prime Agent terminal UI when they would
+re-write an expired cache of 100,000 tokens or more. Prompts T3 Code marks as
+sent by another agent or a scheduled task (`[T3 Code: ...`) are never held,
+and neither are Pi prompts sent over RPC or by an extension. Other SDK hosts,
+unknown entrypoints and other harnesses only warn by default when cache data
+is available.
 
 Example hold in Claude Code:
 
@@ -120,7 +122,7 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | --- | --- | --- |
 | Claude Code | yes, with the lifetime written | terminal, desktop app and T3 Code hold by default; other entrypoints warn unless you opt in with `/ar:cache on` |
 | Codex | yes, in the rollout's `token_count` events, with no lifetime | warns, assuming 1 hour (Codex is OpenAI-backed); a compaction clears the reading until the next response. Hook input does not say whether a person typed the prompt (T3 Code's delegated Codex threads send agent-written prompts), so it holds only after `/ar:cache on`, and then only after 2 idle hours |
-| Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
+| Pi, Prime Agent | yes, with no lifetime | uses the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). A prompt typed in the terminal UI is checked from Pi's `input` event and held like Claude Code's (a set age, or past twice the assumed lifetime); the text goes back in the editor, so Enter resends it. Print mode warns unless you opt in with `/ar:cache on`; RPC and extension prompts and messages queued during a turn are not checked |
 | Gemini CLI, Qwen Code | yes, with no lifetime: Gemini 0.51 `chats/session-*.jsonl` (`type: "gemini"` messages with `tokens.input`/`tokens.cached`, also inside `$set` rewrites) and older `.json` sessions; Qwen `chats/<session>.jsonl` assistant records with `usageMetadata` (read from its source; no local Qwen transcript was available to check) | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 30 minutes for Gemini CLI (it documents no fixed lifetime; measured: 72% of requests still read the cache after 5-10 idle minutes, 15% after 30-60) and 5 minutes for Qwen Code; never blocks |
 | Antigravity | yes, with no lifetime: `PLANNER_RESPONSE` rows in the `transcriptPath` JSONL carry `input_tokens` and `cache_read_tokens` | warns on the first model call of a turn using the lifetime rule above (5 minutes unless you set an age); never blocks |
 | OpenCode | no: the OpenCode plugin passes no transcript | silent |

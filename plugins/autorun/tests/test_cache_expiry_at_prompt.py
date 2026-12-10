@@ -1210,34 +1210,38 @@ def test_pi_record_without_lifetime_guesses_five_minutes_until_age_is_set(clock,
     session = armed(PI_NO_LIFETIME, cli_type)
     session.command("ar:cache set age 1h")
     response = session.prompt("Continue with the refactor.")
-    assert not blocked(response), f"{cli_type} cannot block a prompt, but the response blocks: {response}"
-    assert EXPIRED_NOTICE in text_of(response) and "assuming" not in text_of(response), response  # a set age is not a guess
+    # A set age is not a guess, so this opted-in session's typed prompt is held.
+    assert outcome(response) == "hold", f"{cli_type}: {response}"
+    assert "assuming" not in text_of(response), response
 
     young = armed(PI_NO_LIFETIME, cli_type)
     young.command("ar:cache set age 3h")
     assert outcome(young.prompt("Continue with the refactor.")) == "silent", "the 2 h-old record is inside a 3 h age"
 
 
+def _pi_openai_record(tmp_path: Path, idle_minutes: int | None) -> Path:
+    """PI_NO_LIFETIME answered by openai-codex; None keeps its 2 h idle time."""
+    path = tmp_path / f"pi_openai_{idle_minutes}.jsonl"
+    rows = []
+    for line in PI_NO_LIFETIME.read_text().splitlines():
+        row = json.loads(line)
+        message = row.get("message") or {}
+        if message.get("role") == "assistant":
+            message.update(api="openai-codex-responses", provider="openai-codex")
+            if idle_minutes is not None:
+                row["timestamp"] = datetime.fromtimestamp(NOW - idle_minutes * 60, timezone.utc).isoformat()
+        rows.append(json.dumps(row))
+    path.write_text("\n".join(rows) + "\n")
+    return path
+
+
 def test_an_openai_backed_pi_record_assumes_one_hour_not_five_minutes(clock, tmp_path):
     """Pi on openai-codex kept its cache after 30-40 idle minutes 91% of the
-    time; a 5-minute guess warned falsely. 40 minutes is silent, 2 hours warns."""
-    def openai_copy(idle_minutes: int | None) -> Path:
-        path = tmp_path / f"pi_openai_{idle_minutes}.jsonl"
-        rows = []
-        for line in PI_NO_LIFETIME.read_text().splitlines():
-            row = json.loads(line)
-            message = row.get("message") or {}
-            if message.get("role") == "assistant":
-                message.update(api="openai-codex-responses", provider="openai-codex")
-                if idle_minutes is not None:
-                    row["timestamp"] = datetime.fromtimestamp(NOW - idle_minutes * 60, timezone.utc).isoformat()
-            rows.append(json.dumps(row))
-        path.write_text("\n".join(rows) + "\n")
-        return path
-
-    assert outcome(armed(openai_copy(40), "pi").prompt("Continue with the refactor.")) == "silent"
-    late = armed(openai_copy(None), "pi").prompt("Continue with the refactor.")
-    assert not blocked(late), late
+    time; a 5-minute guess warned falsely. 40 minutes is silent, 2 hours holds."""
+    assert outcome(armed(_pi_openai_record(tmp_path, 40), "pi").prompt("Continue with the refactor.")) == "silent"
+    late = armed(_pi_openai_record(tmp_path, None), "pi").prompt("Continue with the refactor.")
+    # 2 h idle is cache_guard_assumed_hold_factor (2) times the 1 h guess.
+    assert outcome(late) == "hold", late
     assert "assuming a 1 h lifetime" in text_of(late), late
 
 
@@ -1337,11 +1341,114 @@ def test_the_default_lifetime_guess_can_be_switched_off(clock, monkeypatch):
     assert EXPIRED_NOTICE not in text_of(armed(PI_NO_LIFETIME, "pi").prompt("Continue with the refactor."))
 
 
+_PI_PROMPT_DRIVER = '''import extension from "__EXTENSION__";
+const handlers = new Map();
+const commands = new Map();
+const notices = [], editor = [], sent = [];
+const pi = {
+  registerCommand(name, value) { commands.set(name, value); },
+  registerTool() {}, on(name, handler) { handlers.set(name, handler); },
+  getActiveTools() { return []; },
+  sendMessage(message, options) { sent.push({ content: message.content, triggerTurn: options?.triggerTurn }); },
+};
+extension(pi);
+const ctx = {
+  cwd: "/sandbox", mode: __MODE__, isIdle: () => true, hasPendingMessages: () => false,
+  ui: { notify(message, level) { notices.push({ message, level }); }, setEditorText(text) { editor.push(text); } },
+  sessionManager: {
+    getSessionId: () => __SESSION__, getSessionFile: () => __TRANSCRIPT__,
+    getBranch: () => [], buildSessionContext: () => ({ messages: [] }),
+  },
+};
+const input = (text, source) => handlers.get("input")({ type: "input", text, source }, ctx);
+const start = async (prompt) => (await handlers.get("before_agent_start")({ prompt }, ctx)) ?? null;
+const text = "Continue with the refactor.";
+const results = {};
+__STEPS__
+console.log(JSON.stringify({ results, notices, editor, sent }));
+'''
+
+
+def _drive_pi_prompts(tmp_path, cli_type: str, mode: str, steps: str, frame_count: int):
+    """Pi's extension against autorun's real daemon, on a 2 h idle OpenAI-backed record."""
+    from autorun.core import AutorunDaemon
+    from test_pi_bridge import _run_pi_adapter_driver
+    from test_prompt_author_guard import send_frame
+
+    daemon = AutorunDaemon(app)
+    script = (
+        _PI_PROMPT_DRIVER.replace("__MODE__", json.dumps(mode))
+        .replace("__SESSION__", json.dumps(f"pi-hold-{cli_type}-{uuid.uuid4().hex[:10]}"))
+        .replace("__TRANSCRIPT__", json.dumps(str(_pi_openai_record(tmp_path, None))))
+        .replace("__STEPS__", steps)
+    )
+    return _run_pi_adapter_driver(
+        tmp_path, [lambda frame: send_frame(daemon, frame) or {}] * frame_count, script, cli_type=cli_type)
+
+
+needs_js = pytest.mark.skipif(
+    shutil.which("bun") is None and shutil.which("node") is None, reason="Bun or Node.js runs the Pi extension")
+
+
+@needs_js
+@pytest.mark.parametrize("cli_type", ["pi", "prime"])
+def test_pi_holds_a_typed_prompt_at_input_and_its_resend_runs_the_prompt_chain_once(clock, tmp_path, monkeypatch, cli_type):
+    """Pi's `input` event is the one place a prompt can still be dropped, so
+    the user's typed prompt is checked there and held; its text goes back in
+    the editor, and the resend passes. The following before_agent_start reuses
+    the input-time answer, and RPC input is never checked at input time."""
+    monkeypatch.delenv("AUTORUN_SESSION_ID", raising=False)
+    output, frames = _drive_pi_prompts(tmp_path, cli_type, "tui", '''
+results.held = await input(text, "interactive");
+results.resent = await input(text, "interactive");
+results.started = await start(text);
+results.rpc = await input("Run the nightly job.", "rpc");
+results.rpcStarted = await start("Run the nightly job.");
+''', frame_count=3)
+    results = output["results"]
+    assert results["held"] == {"action": "handled"}, output
+    (notice,) = output["notices"]
+    assert notice["level"] == "warning" and "held this prompt" in notice["message"], notice
+    assert output["editor"] == ["Continue with the refactor."], "the held text was not put back for a resend"
+    assert results["resent"] == {"action": "continue"} and results["rpc"] == {"action": "continue"}, results
+
+    held, resent, rpc = frames
+    for frame in (held, resent):
+        assert (frame["prompt_author"], frame["harness_entrypoint"]) == ("user", "tui"), frame
+    # before_agent_start sent nothing for the resend: the input-time answer stands.
+    assert (rpc["prompt"], rpc["prompt_author"]) == ("Run the nightly job.", "automation"), rpc
+    assert "harness_entrypoint" not in rpc, rpc
+
+
+@needs_js
+def test_pi_print_mode_only_tells_and_ok_after_a_tui_hold_sends_the_held_prompt(clock, tmp_path, monkeypatch):
+    """Print mode's prompt also arrives as `interactive`, but no one is at an
+    editor to resend it: it gets the notice and is sent. In the TUI,
+    `/ar cache ok` after a hold starts a turn carrying the held text."""
+    monkeypatch.delenv("AUTORUN_SESSION_ID", raising=False)
+    (tmp_path / "print").mkdir()
+    (tmp_path / "tui").mkdir()
+    printed, _frames = _drive_pi_prompts(tmp_path / "print", "pi", "print", '''
+results.input = await input(text, "interactive");
+results.started = await start(text);
+''', frame_count=1)
+    assert printed["results"]["input"] == {"action": "continue"}, printed
+    assert "cost notice (prompt sent)" in json.dumps(printed["results"]["started"]), printed
+
+    tui, _frames = _drive_pi_prompts(tmp_path / "tui", "pi", "tui", '''
+results.held = await input(text, "interactive");
+await commands.get("ar").handler("cache ok", ctx);
+''', frame_count=2)
+    assert tui["results"]["held"] == {"action": "handled"}, tui
+    (turn,) = tui["sent"]
+    assert turn["triggerTurn"] is True and "<held-prompt>\nContinue with the refactor.\n</held-prompt>" in turn["content"], tui
+
+
 @pytest.mark.parametrize("cli_type", sorted(p.name for p in hook_platforms()))
 def test_where_a_prompt_cannot_be_blocked_the_check_warns_in_block_mode(clock, cli_type):
-    """Pi and Prime Agent show a message and cannot stop the prompt, as do
-    Gemini CLI and Qwen. There `/ar:cache on` warns, and never claims the
-    prompt was held back or offers to resend it."""
+    """Gemini CLI and Qwen show a message and cannot stop the prompt. There
+    `/ar:cache on` warns, and never claims the prompt was held back or offers
+    to resend it. Pi and Prime Agent hold from their `input` event."""
     can_block = "UserPromptSubmit" in PLATFORMS[cli_type].hook_protocol.context_events_with_block_decision
     session = armed(PI_NO_LIFETIME, cli_type, mode="on")
     session.command("ar:cache set age 1h")

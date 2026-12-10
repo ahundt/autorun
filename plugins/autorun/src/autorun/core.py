@@ -600,7 +600,11 @@ def normalize_hook_payload(payload: dict, truncate_transcript: bool = True) -> d
         # The task-list tool a host application (the Claude desktop app) gives
         # this session instead of the harness's task tools, or None.
         "host_task_list_tool": host_task_list_tool(cli_type, harness_env),
-        "harness_entrypoint": forwarded_harness_entrypoint(platform, harness_env),
+        # A host's environment marker, else the one an in-process bridge puts
+        # in its frame (Pi's run mode, sent only from its `input` event).
+        "harness_entrypoint": forwarded_harness_entrypoint(platform, harness_env)
+        or (payload.get("harness_entrypoint") if isinstance(payload.get("harness_entrypoint"), str) else None)
+        or None,
         # Current Claude Code Stop payload fields (v2.1.145+). Preserve them
         # without interpretation so Stop policies can prefer structured state
         # over transcript inference while older harnesses keep safe defaults.
