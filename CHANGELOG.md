@@ -60,6 +60,14 @@ marketplace itself carries a separate `version` field.
    project's Gemini sessions the next request still read the cache after
    10-30 idle minutes 46% of the time and after 30-60 minutes 15% of the
    time (n=94 and 20).
+8. `/ar:cache` now reads Codex usage: the newest `token_count` event in the
+   rollout (`input_tokens` already includes `cached_input_tokens`), with an
+   assumed 1-hour lifetime, and no reading after a `compacted` item until the
+   next response. Before, Codex was silent. Codex warns by default and holds
+   only after `/ar:cache on`: its hook input does not say who typed a prompt,
+   and 542 of 549 Codex rollouts on the measuring machine were T3 Code
+   subagent threads whose prompts an agent wrote. The reader returned a
+   reading for 547 of those 549 rollouts; the other 2 ended in a compaction.
 
 ## [1.0.0rc5] - 2026-12-06
 

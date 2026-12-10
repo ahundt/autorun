@@ -42,7 +42,7 @@ TRANSCRIPT_PLATFORMS = [name for name, platform in PLATFORMS.items() if platform
 
 @pytest.mark.parametrize("cli_type", TRANSCRIPT_PLATFORMS)
 def test_transcript_reply_restores_waiting_task_without_prompt_hook(gate_env, tmp_path, cli_type):
-    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_no_usable_record.jsonl"
+    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_idle_2h_250k_tokens.jsonl"
     transcript = tmp_path / "rollout.jsonl"
     transcript.write_bytes(fixture.read_bytes())
     session = _session(cli_type, "transcript-reply")
@@ -64,7 +64,7 @@ def test_transcript_reply_restores_waiting_task_without_prompt_hook(gate_env, tm
 @pytest.mark.parametrize("author", ["subagent", "automation", "model", "harness"])
 @pytest.mark.parametrize("cli_type", TRANSCRIPT_PLATFORMS)
 def test_transcript_fallback_uses_the_prompt_author_guard(gate_env, tmp_path, author, cli_type):
-    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_no_usable_record.jsonl"
+    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_idle_2h_250k_tokens.jsonl"
     transcript = tmp_path / "rollout.jsonl"
     transcript.write_bytes(fixture.read_bytes())
     session = _session(cli_type, "transcript-author")
@@ -109,7 +109,7 @@ def test_legacy_waiting_decision_without_prompt_identity_is_actionable(gate_env,
 def test_transcript_restoration_write_failure_keeps_task_actionable(gate_env, tmp_path, monkeypatch, cli_type):
     from autorun.task_lifecycle import TaskLifecycle
 
-    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_no_usable_record.jsonl"
+    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_idle_2h_250k_tokens.jsonl"
     transcript = tmp_path / "rollout.jsonl"
     transcript.write_bytes(fixture.read_bytes())
     session = _session(cli_type, "transcript-write-failure")

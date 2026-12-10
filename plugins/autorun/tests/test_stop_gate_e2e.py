@@ -78,7 +78,7 @@ def test_344_denials_scenario(tmp_path, cli):
     session_id = f"e2e-344-{cli}-{uuid.uuid4().hex[:8]}"
     _lifecycle(session_id, cli, tmp_path, "seed")
     transcript = tmp_path / "rollout.jsonl"
-    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_no_usable_record.jsonl"
+    fixture = Path(__file__).parent / "fixtures/cache_expiry/codex_rollout_idle_2h_250k_tokens.jsonl"
     transcript.write_text("\n".join(fixture.read_text().splitlines()[:2]) + "\n")
 
     def hook(event: str, **fields) -> dict:

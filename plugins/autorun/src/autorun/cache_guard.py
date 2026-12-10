@@ -353,7 +353,7 @@ _TIMESTAMP_KEYS  = ("timestamp", "time", "created_at", "createdAt", "ts")
 
 def _read_jsonl_tail(path: str, *, max_bytes: int, cli: str) -> "UsageReading | None":
     """Reverse-read up to ``max_bytes`` of the JSONL and find the latest
-    assistant/model entry with a usage object.
+    assistant/model entry with a usage object, or Codex `token_count` event.
 
     Complexity: O(max_bytes). A single retry with ``_TAIL_RETRY_BYTES`` handles
     sessions with large tool_result payloads. No unbounded file reads.
@@ -443,6 +443,14 @@ def _scan_once(path: str, *, start_from_end: int, cli: str) -> "UsageReading | N
             # Every response before them measured the context it replaced, so
             # there is no reading until the next response.
             return None
+        if obj.get("type") == "compacted":
+            return None  # Codex's compaction marker, the same rule as compact_boundary
+        payload = obj.get("payload")
+        if obj.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "token_count":
+            reading = _usage_from_codex_token_count(obj, payload.get("info"), cli=cli)
+            if reading is not None:
+                return reading
+            continue
         # Gemini CLI 0.51 chat files: a "gemini" message line, or a
         # {"$set": {"messages": [...]}} rewrite holding such messages.
         if "$set" in obj:
@@ -580,6 +588,37 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
         observed_at=time.time(),
         responded_at=responded_at,
     )
+
+
+def _usage_from_codex_token_count(entry: dict, info, *, cli: str) -> "UsageReading | None":
+    """A Codex rollout `token_count` event's `info.last_token_usage`, or None.
+
+    OpenAI's `input_tokens` already contains the cached and cache-write
+    tokens (codex-rs codex-api/src/sse/responses.rs `From<ResponseCompletedUsage>`
+    and its test: 100 input = 40 cached + 60 written; protocol.rs
+    `non_cached_input` = input - cached), so it is the whole context. The
+    first event of a turn has `info: null`, and the one written right after
+    a compaction reports 0 input; neither is a reading.
+    """
+    last = info.get("last_token_usage") if isinstance(info, dict) else None
+    if not isinstance(last, dict):
+        return None
+    try:
+        total = int(last.get("input_tokens") or 0)
+        cached = int(last.get("cached_input_tokens") or 0)
+        written = int(last.get("cache_write_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+    if total <= 0:
+        return None
+    reading = _usage_from_assistant(entry, {
+        "input_tokens": max(0, total - cached - written),
+        "cache_read_input_tokens": cached,
+        "cache_creation_input_tokens": written,
+    }, cli=cli)
+    # Codex is OpenAI-backed and records no cache lifetime.
+    return dataclasses.replace(
+        reading, assumed_lifetime_seconds=CONFIG["cache_guard_openai_assumed_lifetime_seconds"] or None)
 
 
 def _parse_ts(raw) -> "float | None":
