@@ -52,7 +52,10 @@ ALL_PLATFORMS = sorted(PLATFORMS)
 REFUSAL_LEAD = "Only the user can run "
 
 # C1: the wrappers Claude Code puts around turns no person typed.
-CLAUDE_WRAPPERS = ("<task-notification>", "<agent-message ", "<cross-session-message ")
+# T3 Code marks prompts sent by another agent or a scheduled task with "[T3 Code: ".
+T3_CODE_MARK = "[T3 Code: "
+CLAUDE_WRAPPERS = ("<task-notification>", "<agent-message ", "<cross-session-message ", T3_CODE_MARK)
+EXPECTED_HARNESS_PREFIXES = {"claude": CLAUDE_WRAPPERS, "codex": (T3_CODE_MARK,)}
 
 
 # ─── helpers ──────────────────────────────────────────────────────────────
@@ -174,7 +177,7 @@ def test_platform_declares_its_harness_authored_prompt_prefixes(platform_name):
     assert hasattr(platform, "harness_authored_prompt_prefixes"), (
         "Platform.harness_authored_prompt_prefixes is missing"
     )
-    expected = CLAUDE_WRAPPERS if platform_name == "claude" else ()
+    expected = EXPECTED_HARNESS_PREFIXES.get(platform_name, ())
     assert tuple(platform.harness_authored_prompt_prefixes) == expected
 
 
