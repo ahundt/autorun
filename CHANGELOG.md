@@ -39,6 +39,14 @@ marketplace itself carries a separate `version` field.
    idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
    2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
    after 2-4 idle hours 2 of 31 next requests still hit the cache.
+6. `/ar:cache` now warns in OpenCode. The plugin has no transcript file to
+   name, so before each prompt you type it reads the newest response's token
+   counts through OpenCode's SDK (`client.session.messages`, the newest 4
+   messages) and sends them with the prompt. Lifetime: an assumed 1 hour for
+   an OpenAI provider, else 5 minutes, or what `/ar:cache set age` sets. It
+   warns and never holds: a prompt the plugin stops gets OpenCode's
+   "Unexpected server error" (HTTP 500) with the reason dropped (OpenCode
+   1.18.31).
 
 ## [1.0.0rc5] - 2026-12-06
 

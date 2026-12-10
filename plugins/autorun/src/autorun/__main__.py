@@ -1144,6 +1144,7 @@ def run_direct(payload: dict | None = None) -> int:
         harness_entrypoint=normalized["harness_entrypoint"],
         transcript_path=normalized.get("transcript_path"),
         agent_transcript_path=normalized.get("agent_transcript_path"),
+        last_response_usage=normalized["last_response_usage"],
         stop_hook_active=normalized["stop_hook_active"],
         fully_idle=normalized.get("fully_idle"),
         last_assistant_message=normalized["last_assistant_message"],

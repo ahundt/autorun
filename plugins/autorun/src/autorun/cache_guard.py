@@ -329,7 +329,7 @@ class UsageReading:
     # 300 for a 5-minute one, None when the record does not say (Pi, Prime).
     cache_lifetime_seconds: float | None = None
     # A guess for records that state no lifetime, from the backend that
-    # answered (Pi/Prime `message.api`). It warns, and holds only past
+    # answered (Pi/Prime `message.api`, OpenCode `providerID`). It warns, and holds only past
     # CONFIG cache_guard_assumed_hold_factor times it.
     assumed_lifetime_seconds: float | None = None
     observed_at:            float = 0.0
@@ -517,6 +517,29 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
         observed_at=time.time(),
         responded_at=responded_at,
     )
+
+
+def _usage_from_opencode_message(record: dict, *, cli: str) -> "UsageReading | None":
+    """Read OpenCode's assistant-message fields (``EventContext.last_response_usage``).
+
+    OpenCode stores ``tokens.input`` as the input that missed the cache
+    (input minus cache read minus cache write), so the prompt's size is
+    input + cache.read + cache.write, as for Claude. ``time.completed`` is in
+    epoch milliseconds. No lifetime is recorded; an OpenAI provider gets the
+    OpenAI guess and every other one the generic default.
+    """
+    tokens, times = record.get("tokens"), record.get("time")
+    if not isinstance(tokens, dict) or not isinstance(times, dict):
+        return None
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    completed = times.get("completed")
+    usable = isinstance(completed, (int, float)) and not isinstance(completed, bool) and completed > 0
+    entry = {
+        "timestamp": completed / 1000.0 if usable else None,
+        "message": {"provider": str(record.get("providerID") or "")},
+    }
+    usage = {"input": tokens.get("input"), "cache_read": cache.get("read"), "cacheWrite": cache.get("write")}
+    return _usage_from_assistant(entry, usage, cli=cli)
 
 
 def _parse_ts(raw) -> "float | None":
@@ -864,7 +887,12 @@ class CacheGuard:
         if path:
             path = os.path.expanduser(str(path))
         cli = getattr(ctx, "cli_type", None) or detect_cli_type() or "claude"
-        usage = _read_jsonl_tail(path, max_bytes=_DEFAULT_JSONL_MAX_BYTES, cli=cli) if path else None
+        if path:
+            usage = _read_jsonl_tail(path, max_bytes=_DEFAULT_JSONL_MAX_BYTES, cli=cli)
+        else:
+            # A bridge with no transcript file (OpenCode) sends the record itself.
+            record = ctx.last_response_usage  # type: ignore[attr-defined]
+            usage = _usage_from_opencode_message(record, cli=cli) if record else None
         if usage is None:
             # No path on the frame, or one that no longer reads: the memo,
             # while it is within its lifetime, is still the last response.

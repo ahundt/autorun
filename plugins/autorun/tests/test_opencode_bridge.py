@@ -520,6 +520,36 @@ class TestDaemonSocketFrames:
 
     @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is required to run the shim")
     @unix_only
+    @pytest.mark.parametrize(("mode", "sends_usage"), [("prompt-root-usage", True), ("prompt-child-usage", False)])
+    def test_user_prompt_carries_the_last_response_usage_to_the_cache_guard(
+        self, tmp_path, short_socket_dir, policy_daemon, monkeypatch, mode, sends_usage
+    ):
+        """The plugin reads the newest responses through OpenCode's SDK, skips the
+        aborted zero-token one, and the daemon warns from the record it sends."""
+        from autorun import cache_guard
+
+        fixture = PLUGIN_ROOT / "tests" / "fixtures" / "cache_expiry" / "opencode_session_messages_idle_2h_250k_tokens.json"
+        monkeypatch.setenv("OPENCODE_MESSAGES_FIXTURE", str(fixture))
+        socket_path = short_socket_dir / "daemon.sock"
+        frames, thread = self._serve(socket_path, {"OpenCodeAttach": {}, "UserPromptSubmit": {}})
+        result = _run_shim(tmp_path, socket_path, mode)
+        thread.join(timeout=25)
+
+        prompt = frames[1]
+        if not sends_usage:
+            assert "last_response_usage" not in prompt and "messages-call" not in result.stdout
+            return
+        assert '"limit":4' in result.stdout, result.stdout
+        info = json.loads(fixture.read_text())[1]["info"]
+        assert prompt["last_response_usage"] == {key: info[key] for key in ("providerID", "modelID", "tokens", "time")}
+
+        # The fixture's response completed 2 h before this clock: past the 5 m guess.
+        monkeypatch.setattr(cache_guard, "time", type("Clock", (), {"time": staticmethod(lambda: 1_794_398_400.0)}))
+        response = send_frame(policy_daemon, {**prompt, "session_id": f"{mode}-{os.getpid()}"})
+        assert "cache expired" in json.dumps(response) and "assuming a 5 m lifetime" in json.dumps(response), response
+
+    @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is required to run the shim")
+    @unix_only
     def test_root_user_reply_restores_awaiting_user_task(
         self, tmp_path, short_socket_dir, gate_env
     ):
@@ -934,6 +964,13 @@ const client = {
     prompt: async (options) => promptCalls.push(options),
     promptAsync: async (options) => promptAsyncCalls.push(options),
   },
+}
+if (process.argv[2].endsWith("-usage")) {
+  const { readFileSync } = await import("node:fs")
+  client.session.messages = async (options) => {
+    console.log("messages-call", JSON.stringify(options))
+    return { data: JSON.parse(readFileSync(process.env.OPENCODE_MESSAGES_FIXTURE, "utf-8")) }
+  }
 }
 
 if (process.argv[2].startsWith("prompt-")) {

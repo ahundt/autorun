@@ -122,7 +122,8 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | Codex | no; usage is in `event_msg` records autorun does not read | silent |
 | Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
 | Gemini CLI, Qwen Code | not confirmed | warns when cache data is found, using the same lifetime rule; never blocks |
-| Antigravity, OpenCode | no: Antigravity keeps conversations in SQLite with protobuf blobs; the OpenCode plugin passes no transcript | silent |
+| OpenCode | yes, with no lifetime: the plugin reads the newest response's tokens through OpenCode's SDK (`client.session.messages`) and sends them with the prompt | warns using the lifetime you set, else an assumed 1 hour for an OpenAI provider (`providerID` contains "openai") or 5 minutes otherwise. Never holds: OpenCode replies "Unexpected server error" to a prompt its plugin stops and drops the reason, so `on` also warns |
+| Antigravity | no: Antigravity keeps conversations in SQLite with protobuf blobs | silent |
 | ForgeCode | sends autorun no events | not applicable |
 
 A response that arrives after the lifetime while a turn is already running
