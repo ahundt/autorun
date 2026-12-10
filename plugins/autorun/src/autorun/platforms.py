@@ -1670,8 +1670,13 @@ CLAUDE = register(
         command_invocation_hint="Type /ar to autocomplete, or /ar:<command> directly.",
         # Claude Code runs the prompt hook for background-task notifications,
         # subagent hand-backs and messages from other sessions, and wraps each
-        # in one of these.
-        harness_authored_prompt_prefixes=("<task-notification>", "<agent-message ", "<cross-session-message "),
+        # in one of these. T3 Code marks the prompts it sends for another agent
+        # or a scheduled task "[T3 Code: the agent in T3 thread ..." and
+        # "[T3 Code: scheduled task ..." (464 and 197 of 2,988 t3-code prompts
+        # in this project's transcripts, 2026-12-10); a typed one has no mark.
+        harness_authored_prompt_prefixes=(
+            "<task-notification>", "<agent-message ", "<cross-session-message ", "[T3 Code: ",
+        ),
         standalone_session_env_vars=("CLAUDE_SESSION_ID",),
         # Checked after every other platform's payload signals and before the
         # environment: Claude is the default, but its own transcript path
@@ -1742,7 +1747,10 @@ CLAUDE = register(
             # =0 selects the legacy TodoWrite engine instead of the Task tools.
             env_off=("CLAUDE_CODE_ENABLE_TASKS",),
         ),
-        human_prompt_entrypoints=frozenset({"cli", "claude-desktop"}),
+        # T3 Code sets CLAUDE_CODE_ENTRYPOINT=t3-code (t3code
+        # apps/server/src/provider/Drivers/ClaudeHome.ts:80) and marks its
+        # automated prompts with "[T3 Code: " (harness_authored_prompt_prefixes).
+        human_prompt_entrypoints=frozenset({"cli", "claude-desktop", "t3-code"}),
         # The Claude desktop app's Code tab shows mcp__ccd_turn__update_plan as
         # the session's task list and tells the model to use it in place of
         # TaskCreate/TaskUpdate/TaskList/TaskGet and not to search for them.
@@ -2163,6 +2171,9 @@ CODEX = register(
         # codex-rs core/src/tools/handlers/multi_agents_tests.rs:257.
         agent_spawn_running_results=("spawned",),
         policy_commands_arrive_in_transcript=True,
+        # T3 Code's agent-to-agent and scheduled-task prompts, seen in Codex
+        # rollouts as "[T3 Code: the agent in T3 thread ... sent this message".
+        harness_authored_prompt_prefixes=("[T3 Code: ",),
         fingerprint_ignores_session_id=True,
         command_display_prefix="ar:",
         command_invocation_hint=(

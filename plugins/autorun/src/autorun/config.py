@@ -943,10 +943,11 @@ CONFIG = {
     # read + cache write tokens) at least this large. 0 checks every size.
     # `/ar:cache set expired-min-tokens <tokens>` overrides it per session.
     "cache_guard_expired_min_tokens": 100_000,
-    # Unstored prompt-time action: "block" holds in the Claude Code terminal
-    # and Claude desktop app. Other entrypoints (e.g. T3 Code) and harnesses
-    # warn. `/ar:cache on` opts a session into holding where supported; a
-    # guessed lifetime never holds. Resend the same text to proceed once;
+    # Unstored prompt-time action: "block" holds in the Claude Code terminal,
+    # Claude desktop app and T3 Code. Other entrypoints and harnesses warn.
+    # `/ar:cache on` opts a session into holding where supported; a guessed
+    # lifetime holds only past cache_guard_assumed_hold_factor times a
+    # backend-specific guess. Resend the same text to proceed once;
     # Claude Code slash commands such as `/ar:cache ok` are model requests.
     "cache_guard_expired_prompt_action": "block",
     # Cache lifetime assumed when the session record does not carry one (Pi,
@@ -968,6 +969,11 @@ CONFIG = {
     # one hour is where a miss becomes likelier. Only warns; 0 falls back to
     # the default above.
     "cache_guard_openai_assumed_lifetime_seconds": 3600.0,
+    # A backend-specific assumed lifetime (above) may hold a prompt once the
+    # idle time is at least this many times it; below that it only warns.
+    # Measured for OpenAI-backed Pi sessions: after 2-4 idle hours 2/31 next
+    # requests still hit the cache, after 4+ hours 0/4. 0 never holds on a guess.
+    "cache_guard_assumed_hold_factor": 2.0,
     # ─── Hook Performance Budgets ───────────────────────────────────────────
     # Maximum time a hook-path state read/write may wait on the shared JSON
     # state lock. Longer waits cause Claude/Codex hook timeouts under many

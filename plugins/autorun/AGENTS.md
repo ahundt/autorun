@@ -71,10 +71,12 @@ or they reach the live daemon; spec:
 8. **Default off.** A new gate stays off until the user runs `/ar:<feature> on`;
    the cache gate reads its `cache/toggle` state through
    `cache_guard._toggle_enabled`. One exception: the cache guard's
-   prompt-time expiry check holds by default in the Claude Code terminal and
-   Claude desktop app. Other entrypoints (including SDK hosts such as T3 Code)
-   and other harnesses warn when cache data exists. `/ar:cache on` opts a
-   session into holding where supported; a guessed lifetime never holds.
+   prompt-time expiry check holds by default in the Claude Code terminal, the
+   Claude desktop app and T3 Code (whose automated prompts start with
+   `[T3 Code: ` and are harness-authored). Other entrypoints and harnesses
+   warn when cache data exists. `/ar:cache on` opts a session into holding
+   where supported; a guessed lifetime holds only past
+   `cache_guard_assumed_hold_factor` times a backend-specific guess.
    Resend the same text to proceed once; Claude Code slash commands such as
    `/ar:cache ok` are model requests, so resending is cheaper.
 9. **Anchor `.gitignore` directory patterns with `/`** when you mean the repo

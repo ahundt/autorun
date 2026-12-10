@@ -329,7 +329,8 @@ class UsageReading:
     # 300 for a 5-minute one, None when the record does not say (Pi, Prime).
     cache_lifetime_seconds: float | None = None
     # A guess for records that state no lifetime, from the backend that
-    # answered (Pi/Prime `message.api`). Like CONFIG's default it only warns.
+    # answered (Pi/Prime `message.api`). It warns, and holds only past
+    # CONFIG cache_guard_assumed_hold_factor times it.
     assumed_lifetime_seconds: float | None = None
     observed_at:            float = 0.0
     # When the response this reading came from was written (epoch seconds):
@@ -607,6 +608,18 @@ def _expiry_lifetime(usage: UsageReading, cfg: CacheGuardConfig) -> "tuple[float
     return CONFIG["cache_guard_default_lifetime_seconds"] or None, "default"
 
 
+def _assumed_lifetime_long_past(usage: UsageReading) -> bool:
+    """True when a backend-specific guess is so far exceeded that a hold is safe.
+
+    Only `assumed_lifetime_seconds` (a measured backend, not CONFIG's generic
+    default) qualifies, and only past CONFIG cache_guard_assumed_hold_factor
+    times it.
+    """
+    factor = CONFIG["cache_guard_assumed_hold_factor"]
+    assumed = usage.assumed_lifetime_seconds
+    return bool(factor and assumed and (usage.cache_age_seconds or 0) >= factor * assumed)
+
+
 def _which_axes_trip(cfg: CacheGuardConfig, usage: Optional[UsageReading]) -> list[str]:
     """Return trip messages for every axis that fires."""
     if usage is None:
@@ -698,7 +711,7 @@ class CacheGuard:
         platform = platform_for(ctx.cli_type)
         can_hold = (
             event in platform.hook_protocol.context_events_with_block_decision
-            and _expiry_lifetime(usage, self.config)[1] != "default"
+            and (_expiry_lifetime(usage, self.config)[1] != "default" or _assumed_lifetime_long_past(usage))
         )
         # Unmarked SDK sends can look like typed prompts. Only known human
         # entrypoints hold without the user's explicit opt-in.
@@ -1253,7 +1266,7 @@ def _render_status(session_id: str, cli_type: str | None = None) -> str:
         + (f"{_duration_words(cfg.cache_age_max_seconds)} (your `age`)" if cfg.cache_age_max_seconds
            else f"an assumed {_duration_words(CONFIG['cache_guard_default_lifetime_seconds'])}"
            f" ({_duration_words(CONFIG['cache_guard_openai_assumed_lifetime_seconds'])} for OpenAI-backed records;"
-           " never holds a prompt)"
+           f" the OpenAI guess holds after {CONFIG['cache_guard_assumed_hold_factor']:g}x; the generic one never holds)"
            if CONFIG["cache_guard_default_lifetime_seconds"] else "none (no check)"),
         "thresholds:",
     ]

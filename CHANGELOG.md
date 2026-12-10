@@ -26,10 +26,19 @@ marketplace itself carries a separate `version` field.
    project's Pi sessions the next request still read the cache after 30-40
    idle minutes 91% of the time, so the 5-minute guess warned falsely. OpenAI
    documents a 30-minute minimum for GPT-5.6 and later. Still a guess: it
-   warns, never holds.
+   warns, and holds only as item 5 describes.
 3. `/ar:cache status` names its first line's switch: "tool-time thresholds
    disabled" instead of "disabled", which read as if the prompt-time hold
    were off.
+4. `/ar:cache` now holds prompts in T3 Code by default, as in the Claude Code
+   terminal and desktop app. Prompts T3 Code marks as sent by another agent or
+   a scheduled task (`[T3 Code: the agent in ...`, `[T3 Code: scheduled task
+   ...`) count as harness-authored on Claude Code and Codex and are never
+   held: they were 661 of 2,988 T3 Code prompts in this project's history.
+5. A backend-specific assumed lifetime (item 2) may hold a prompt once the
+   idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
+   2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
+   after 2-4 idle hours 2 of 31 next requests still hit the cache.
 
 ## [1.0.0rc5] - 2026-12-06
 

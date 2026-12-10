@@ -287,6 +287,29 @@ def test_the_first_line_of_a_hold_says_what_why_the_cost_and_both_ways_out(clock
         assert fact in first, f"{fact!r} is not on the first line: {first!r}"
 
 
+@pytest.mark.parametrize("cli_type", ["claude", "codex"])
+@pytest.mark.parametrize("marked", [
+    '[T3 Code: the agent in T3 thread "a8afe6b6" sent this message, not the user.]\n\nRun the tests.',
+    "[T3 Code: scheduled task nightly-report]\n\nSummarize the day.",
+])
+def test_t3_code_agent_and_scheduled_prompts_are_never_held(clock, cli_type, marked):
+    """T3 Code marks prompts no person typed; holding one would stall an unattended task."""
+    session = armed(EXPIRED_1H, cli_type)
+    assert outcome(session.prompt(marked, harness_entrypoint="t3-code")) == "silent"
+
+
+def test_assumed_lifetime_holds_only_past_the_factor():
+    from autorun.cache_guard import UsageReading, _assumed_lifetime_long_past
+
+    def reading(age_hours: float, assumed: float | None = 3600.0) -> UsageReading:
+        return UsageReading(total_input_tokens=200_000, cache_read_tokens=200_000,
+                            cache_age_seconds=age_hours * 3600, assumed_lifetime_seconds=assumed)
+
+    assert not _assumed_lifetime_long_past(reading(1.5))
+    assert _assumed_lifetime_long_past(reading(2.0))
+    assert not _assumed_lifetime_long_past(reading(9.0, assumed=None)), "CONFIG's generic guess must never hold"
+
+
 def test_resending_the_blocked_text_passes_and_other_text_still_blocks(clock):
     session = armed(EXPIRED_1H)
     first = session.prompt("Continue with the refactor.")
@@ -883,13 +906,14 @@ def test_status_says_where_a_toggle_without_an_action_holds(clock):
     [
         ("claude", "cli", None, "hold"),
         ("claude", "claude-desktop", None, "hold"),
-        ("claude", "t3-code", None, "notice"),
+        ("claude", "t3-code", None, "hold"),
+        ("claude", "sdk-ts", None, "notice"),
         ("claude", None, None, "notice"),
         ("claude", "t3-code", "on", "hold"),
         ("claude", "t3-code", "global on", "hold"),
         # A toggle from before the prompt action was stored records only
         # `enabled`; it is not a request to hold.
-        ("claude", "t3-code", "stored without an action", "notice"),
+        ("claude", "sdk-ts", "stored without an action", "notice"),
         ("claude", "cli", "stored without an action", "hold"),
         ("claude", "t3-code", "block in the config file", "hold"),
         ("codex", None, "block in the config file", "hold"),
