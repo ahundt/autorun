@@ -49,6 +49,16 @@ marketplace itself carries a separate `version` field.
    this machine's Gemini-backed Antigravity sessions, the cache was sometimes
    still read after 47 minutes and 2 hours and sometimes missed after 5, so no
    longer guess fits.
+7. `/ar:cache` now reads Gemini CLI 0.51 session files
+   (`~/.gemini/tmp/<project>/chats/session-*.jsonl`: `type: "gemini"`
+   messages with `tokens.input` and `tokens.cached`, including messages
+   inside `{"$set": {"messages": [...]}}` lines) and older single-file
+   `.json` sessions, which the reader skipped before. Gemini and Qwen count
+   cached tokens inside the prompt total, so the context size no longer adds
+   them twice. The lifetime stays the 5-minute guess (warn only). On this
+   project's Gemini sessions the next request still read the cache after
+   10-30 idle minutes 46% of the time and after 30-60 minutes 15% of the
+   time (n=94 and 20).
 
 ## [1.0.0rc5] - 2026-12-06
 

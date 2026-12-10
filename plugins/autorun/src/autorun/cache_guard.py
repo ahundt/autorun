@@ -358,12 +358,53 @@ def _read_jsonl_tail(path: str, *, max_bytes: int, cli: str) -> "UsageReading | 
     Complexity: O(max_bytes). A single retry with ``_TAIL_RETRY_BYTES`` handles
     sessions with large tool_result payloads. No unbounded file reads.
     """
-    usage = _scan_once(path, start_from_end=max_bytes, cli=cli)
+    scan = _scan_json_tail if path.endswith(".json") else _scan_once
+    usage = scan(path, start_from_end=max_bytes, cli=cli)
     if usage is not None:
         return usage
     if max_bytes < _TAIL_RETRY_BYTES:
-        return _scan_once(path, start_from_end=_TAIL_RETRY_BYTES, cli=cli)
+        return scan(path, start_from_end=_TAIL_RETRY_BYTES, cli=cli)
     return None
+
+
+def _gemini_message_reading(msg: object, *, cli: str) -> "UsageReading | None":
+    """Reading from a Gemini CLI chat message: type "gemini" with
+    tokens {input, cached, ...}, `input` counting the cached tokens."""
+    if not isinstance(msg, dict) or msg.get("type") != "gemini":
+        return None
+    tokens = msg.get("tokens")
+    if not isinstance(tokens, dict) or not tokens:
+        return None
+    return _usage_from_assistant(msg, tokens, cli=cli)
+
+
+_GEMINI_JSON_TOKENS = re.compile(r'"tokens":\s*\{([^{}]*)\}')
+_GEMINI_JSON_HEAD = re.compile(r'"timestamp":\s*"([^"]+)",\s*"type":\s*"(\w+)"')
+
+
+def _scan_json_tail(path: str, *, start_from_end: int, cli: str) -> "UsageReading | None":
+    """Gemini CLI before 0.50 wrote one pretty-printed .json per session.
+    Reads only the last ``start_from_end`` bytes: the last tokens object and
+    the message header (timestamp, type) nearest before it."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            f.seek(max(0, size - start_from_end))
+            text = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    found = list(_GEMINI_JSON_TOKENS.finditer(text))
+    if not found:
+        return None
+    last = found[-1]
+    heads = list(_GEMINI_JSON_HEAD.finditer(text, 0, last.start()))
+    if not heads or heads[-1].group(2) != "gemini":
+        return None
+    try:
+        tokens = json.loads("{" + last.group(1) + "}")
+    except ValueError:
+        return None
+    return _gemini_message_reading({"type": "gemini", "timestamp": heads[-1].group(1), "tokens": tokens}, cli=cli)
 
 
 def _scan_once(path: str, *, start_from_end: int, cli: str) -> "UsageReading | None":
@@ -402,6 +443,18 @@ def _scan_once(path: str, *, start_from_end: int, cli: str) -> "UsageReading | N
             # Every response before them measured the context it replaced, so
             # there is no reading until the next response.
             return None
+        # Gemini CLI 0.51 chat files: a "gemini" message line, or a
+        # {"$set": {"messages": [...]}} rewrite holding such messages.
+        if "$set" in obj:
+            rewritten = obj["$set"].get("messages") if isinstance(obj["$set"], dict) else None
+            for msg in reversed(rewritten if isinstance(rewritten, list) else []):
+                reading = _gemini_message_reading(msg, cli=cli)
+                if reading is not None:
+                    return reading
+            continue
+        reading = _gemini_message_reading(obj, cli=cli)
+        if reading is not None:
+            return reading
         entry_type = (obj.get("type") or obj.get("role") or "").lower()
         if entry_type == "message" and isinstance(obj.get("message"), dict):
             entry_type = str(obj["message"].get("role") or "").lower()
@@ -461,12 +514,15 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
 
     input_tokens   = _first_int("input_tokens", "promptTokenCount", "prompt_tokens", "input")
     cache_read     = _first_int("cache_read_input_tokens", "cachedContentTokenCount",
-                                "cached_content_token_count", "cache_read", "cacheRead",
+                                "cached_content_token_count", "cache_read", "cacheRead", "cached",
                                 "cache_read_tokens")
     cache_creation = _first_int("cache_creation_input_tokens", "cache_creation",
                                 "cache_creation_tokens", "cacheWrite")
 
-    denom = input_tokens + cache_read + cache_creation
+    # Gemini and Qwen count cached tokens inside the prompt total
+    # (promptTokenCount, tokens.input); Anthropic's input_tokens excludes them.
+    counts_cached = "promptTokenCount" in usage or "prompt_tokens" in usage or "cached" in usage
+    denom = (input_tokens if counts_cached else input_tokens + cache_read) + cache_creation
     ratio: float | None = (cache_read / denom) if denom > 0 else None
 
     # Claude Code records which lifetime the response wrote. The longer one

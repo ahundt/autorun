@@ -1374,3 +1374,77 @@ def test_the_check_reads_only_the_tail_of_a_100_mb_transcript(clock, tmp_path, m
     assert blocked(result), f"the 100 MB transcript ending in an expired record did not block: {result}"
     bound = CONFIG["cache_guard_jsonl_scan_bytes"] + CONFIG["cache_guard_jsonl_retry_bytes"]
     assert read_bytes and sum(read_bytes) <= bound, f"read {sum(read_bytes):,} bytes of a 100 MB file (bound {bound:,})"
+
+
+# ─── Gemini CLI and Qwen Code transcripts ─────────────────────────────────
+# Shapes from Gemini CLI 0.51 (chunk recordMessageTokens: tokens.input =
+# promptTokenCount, which includes tokens.cached; a message line is appended
+# again once its tokens arrive; `$set` lines rewrite messages) and from
+# Qwen Code's chatRecordingService (assistant record with usageMetadata and
+# an ISO timestamp). No local Qwen transcript exists, so its fixture is built
+# from that source, not from a captured file.
+
+
+def _iso(idle_seconds: float) -> str:
+    return datetime.fromtimestamp(NOW - idle_seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _gemini_jsonl(path: Path, idle_seconds: float, as_set: bool) -> Path:
+    header = {"sessionId": "s1", "projectHash": "h" * 64, "startTime": _iso(idle_seconds + 60), "kind": "main"}
+    user = {"id": "u1", "timestamp": _iso(idle_seconds + 30), "type": "user", "content": [{"text": "Describe the module."}]}
+    answer = {"id": "g1", "timestamp": _iso(idle_seconds), "type": "gemini", "content": "Done.", "thoughts": [],
+              "tokens": {"input": 250_000, "output": 40, "cached": 247_000, "thoughts": 10, "tool": 0, "total": 250_050},
+              "model": "gemini-test"}
+    pending = {k: v for k, v in answer.items() if k != "tokens"}
+    rows = [header, {"$set": {"messages": [user], "lastUpdated": user["timestamp"]}}, pending]
+    rows += [{"$set": {"messages": [answer]}}] if as_set else [answer]
+    rows.append({"$set": {"lastUpdated": answer["timestamp"]}})
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    return path
+
+
+def _gemini_legacy_json(path: Path, idle_seconds: float) -> Path:
+    messages = [
+        {"id": "u1", "timestamp": _iso(idle_seconds + 30), "type": "user", "content": "Describe the module."},
+        {"id": "g1", "timestamp": _iso(idle_seconds), "type": "gemini", "content": "Done.",
+         "thoughts": [{"subject": "s", "description": "d", "timestamp": _iso(idle_seconds + 1)}],
+         "tokens": {"input": 250_000, "output": 40, "cached": 247_000, "thoughts": 10, "tool": 0, "total": 250_050},
+         "model": "gemini-test"},
+    ]
+    path.write_text(json.dumps({"sessionId": "s1", "messages": messages}, indent=2))
+    return path
+
+
+def _qwen_jsonl(path: Path, idle_seconds: float) -> Path:
+    rows = [
+        {"uuid": "a", "type": "user", "timestamp": _iso(idle_seconds + 30), "message": {"role": "user", "parts": [{"text": "Describe the module."}]}},
+        {"uuid": "b", "type": "assistant", "timestamp": _iso(idle_seconds), "model": "qwen-test",
+         "message": {"role": "model", "parts": [{"text": "Done."}]},
+         "usageMetadata": {"promptTokenCount": 250_000, "candidatesTokenCount": 40, "cachedContentTokenCount": 247_000,
+                           "totalTokenCount": 250_040}},
+        {"uuid": "c", "type": "system", "subtype": "ui_telemetry", "timestamp": _iso(idle_seconds)},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    return path
+
+
+@pytest.mark.parametrize("cli_type, build", [
+    ("gemini", lambda p, idle: _gemini_jsonl(p, idle, as_set=False)),
+    ("gemini", lambda p, idle: _gemini_jsonl(p, idle, as_set=True)),
+    ("gemini", lambda p, idle: _gemini_legacy_json(p.with_suffix(".json"), idle)),
+    ("qwen", _qwen_jsonl),
+])
+def test_gemini_and_qwen_transcripts_warn_when_expired_and_stay_silent_when_fresh(clock, tmp_path, cli_type, build):
+    stale = armed(build(tmp_path / "stale.jsonl", 7200), cli_type).prompt("Continue with the refactor.")
+    assert outcome(stale) == "notice", f"{cli_type}: an expired 250k-token context was not reported: {stale}"
+    assert "assuming a 5 m lifetime" in text_of(stale), "Gemini documents no lifetime: the notice must say it guesses"
+    fresh = armed(build(tmp_path / "fresh.jsonl", 60), cli_type).prompt("Continue with the refactor.")
+    assert outcome(fresh) == "silent", f"{cli_type}: a 1-minute-old cache was reported: {fresh}"
+
+
+def test_gemini_counts_cached_tokens_inside_the_prompt_total(clock, tmp_path):
+    from autorun.cache_guard import _read_jsonl_tail
+
+    reading = _read_jsonl_tail(str(_gemini_jsonl(tmp_path / "g.jsonl", 7200, as_set=True)), max_bytes=65536, cli="gemini")
+    assert (reading.total_input_tokens, reading.cache_read_tokens) == (250_000, 247_000)
+    assert reading.responded_at == NOW - 7200
