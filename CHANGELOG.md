@@ -9,6 +9,28 @@ marketplace itself carries a separate `version` field.
 
 ## [Unreleased]
 
+### Changed
+
+1. The `/ar:cache` hold and notice now put every fact on their first line,
+   the line Claude Code prints right after "blocked by hook:": the context
+   size, the cache lifetime and how long ago it expired, the hold threshold,
+   how to proceed (send the same text again), how to save (`/clear`), and the
+   command that reopens the held session (`claude --resume <id>`; other
+   harnesses show the session id). Durations drop a trailing "0 m" ("1 h").
+   The cost is named per backend: "at the higher cache-write price" when the
+   response wrote cache tokens (Anthropic), otherwise "without the cache
+   discount" (OpenAI-backed harnesses record no cache writes).
+2. A Pi or Prime Agent record answered by an OpenAI backend (`message.api`
+   contains "openai") now assumes a 1-hour cache lifetime instead of 5
+   minutes (CONFIG `cache_guard_openai_assumed_lifetime_seconds`). On this
+   project's Pi sessions the next request still read the cache after 30-40
+   idle minutes 91% of the time, so the 5-minute guess warned falsely. OpenAI
+   documents a 30-minute minimum for GPT-5.6 and later. Still a guess: it
+   warns, never holds.
+3. `/ar:cache status` names its first line's switch: "tool-time thresholds
+   disabled" instead of "disabled", which read as if the prompt-time hold
+   were off.
+
 ## [1.0.0rc5] - 2026-12-06
 
 1.0.0rc5 fixes defects found in 1.0.0rc4. The most serious: an

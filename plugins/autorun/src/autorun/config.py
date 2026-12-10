@@ -960,6 +960,14 @@ CONFIG = {
     # (https://aistudio.google.com/docs/caching). A guess only warns, never
     # holds a prompt. 0 turns the guess off.
     "cache_guard_default_lifetime_seconds": 300.0,
+    # Assumed lifetime for an OpenAI-backed record (Pi/Prime `message.api`
+    # containing "openai"). OpenAI's prompt-caching guide (fetched 2026-12-10)
+    # gives GPT-5.6 and later a 30-minute minimum. On this project's Pi
+    # sessions the next request still read the cache after 30-40 idle minutes
+    # 91% of the time, 55-60 minutes 61%, 60-65 minutes 54%, 2-4 hours 6%:
+    # one hour is where a miss becomes likelier. Only warns; 0 falls back to
+    # the default above.
+    "cache_guard_openai_assumed_lifetime_seconds": 3600.0,
     # ─── Hook Performance Budgets ───────────────────────────────────────────
     # Maximum time a hook-path state read/write may wait on the shared JSON
     # state lock. Longer waits cause Claude/Codex hook timeouts under many

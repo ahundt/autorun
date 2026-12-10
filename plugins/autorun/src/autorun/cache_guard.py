@@ -328,6 +328,9 @@ class UsageReading:
     # How long the cache this response wrote lives: 3600 for a 1-hour write,
     # 300 for a 5-minute one, None when the record does not say (Pi, Prime).
     cache_lifetime_seconds: float | None = None
+    # A guess for records that state no lifetime, from the backend that
+    # answered (Pi/Prime `message.api`). Like CONFIG's default it only warns.
+    assumed_lifetime_seconds: float | None = None
     observed_at:            float = 0.0
     # When the response this reading came from was written (epoch seconds):
     # one value per expiry episode, since the next response changes it.
@@ -473,6 +476,12 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
             except (TypeError, ValueError):
                 continue
 
+    assumed: float | None = None
+    msg = entry.get("message")
+    api = str(msg.get("api") or msg.get("provider") or "") if isinstance(msg, dict) else ""
+    if lifetime is None and "openai" in api.lower():
+        assumed = CONFIG["cache_guard_openai_assumed_lifetime_seconds"] or None
+
     # Clock-skew handling: far-future timestamps (beyond tolerance) → age = None
     # (fail-open), not clamped 0 which would silently suppress age-axis trips.
     age: float | None = None
@@ -503,6 +512,7 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
         cache_hit_ratio=ratio,
         cache_age_seconds=age,
         cache_lifetime_seconds=lifetime,
+        assumed_lifetime_seconds=assumed,
         observed_at=time.time(),
         responded_at=responded_at,
     )
@@ -592,6 +602,8 @@ def _expiry_lifetime(usage: UsageReading, cfg: CacheGuardConfig) -> "tuple[float
         return usage.cache_lifetime_seconds, "record"
     if cfg.cache_age_max_seconds:
         return cfg.cache_age_max_seconds, "age"
+    if usage.assumed_lifetime_seconds:
+        return usage.assumed_lifetime_seconds, "default"
     return CONFIG["cache_guard_default_lifetime_seconds"] or None, "default"
 
 
@@ -730,7 +742,7 @@ class CacheGuard:
         if verdict is None:
             return None
         if verdict == "notice":
-            message = _render_expired(usage, self.config, ctx.cli_type, blocking=False, offer_hold=offer_hold)
+            message = _render_expired(usage, self.config, ctx.cli_type, blocking=False, offer_hold=offer_hold, session_id=ctx.session_id)
             return ctx.respond("allow", message, to_ai=False)
         prompt = (ctx.prompt or "").strip()
         digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
@@ -744,13 +756,13 @@ class CacheGuard:
                 _RESENT_PROMPTS_KEY,
                 lambda kept: [hold if h == digest else h for h in _held_digests(kept)], [])
             return ctx.respond(
-                "allow", _render_expired(usage, self.config, ctx.cli_type, blocking=False), to_ai=False)
+                "allow", _render_expired(usage, self.config, ctx.cli_type, blocking=False, session_id=ctx.session_id), to_ai=False)
         if self._passes_held_text(ctx, "UserPromptSubmit", digest, usage):
             if ctx.state_get(_HELD_PROMPT_KEY):
                 ctx.state_set(_HELD_PROMPT_KEY, None)  # sent now: `ok` must not send it again
             return None  # the user chose to pay, this once
         ctx.state_set(_HELD_PROMPT_KEY, {"text": prompt, "hold": f"{digest}@{int(usage.responded_at or 0)}"})
-        return ctx.deny(_render_expired(usage, self.config, ctx.cli_type))
+        return ctx.deny(_render_expired(usage, self.config, ctx.cli_type, session_id=ctx.session_id))
 
     def take_held_prompt(self, ctx: EventContext) -> Optional[str]:
         """The prompt held in the current expiry, removed so it is sent once.
@@ -791,7 +803,7 @@ class CacheGuard:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._passes_held_text(ctx, "PreCompact", digest, usage):
             return None
-        return ctx.deny(_render_expired(usage, self.config, ctx.cli_type, compacting=True))
+        return ctx.deny(_render_expired(usage, self.config, ctx.cli_type, compacting=True, session_id=ctx.session_id))
 
     _INVALIDATING_EVENTS = frozenset({
         "PreCompact",   "PostCompact",    # Claude Code: summarise lifecycle
@@ -896,7 +908,7 @@ def _duration_words(seconds: float) -> str:
     if minutes < 1:
         return f"{int(seconds)} s"
     hours, minutes = divmod(minutes, 60)
-    return f"{hours} h {minutes} m" if hours else f"{minutes} m"
+    return f"{hours} h {minutes} m" if hours and minutes else f"{hours} h" if hours else f"{minutes} m"
 
 
 def _render_expired(
@@ -907,10 +919,14 @@ def _render_expired(
     blocking: bool = True,
     offer_hold: bool = False,
     compacting: bool = False,
+    session_id: str | None = None,
 ) -> str:
     """The prompt-time message, with commands in the harness's spelling.
 
-    Names no tool-time axis or hint.
+    The first line alone says what happened, what it costs, the threshold,
+    how to proceed and how to save, because hosts show it right after their
+    own "blocked by hook:" label and readers stop there. Names no tool-time
+    axis or hint.
     """
     lifetime, source = _expiry_lifetime(usage, cfg)
     ago = _duration_words(max(0.0, (usage.cache_age_seconds or 0) - (lifetime or 0)))
@@ -926,33 +942,36 @@ def _render_expired(
         (f"Stop the check in this session ({_CACHING_UNAFFECTED}):", ["/ar:cache off"], ""),
         ("Turn off the global default (session settings still win):", ["/ar:cache global off"], ""),
     ]
+    life = f"{_duration_words(lifetime)} " if lifetime and not guessed else ""
+    floor = _expired_min_tokens(cfg)
+    floor_words = f"{round(floor / 1000):,}k" if floor >= 1000 else f"{floor:,}"
+    claude = cli_type == "claude"
+    # Anthropic bills a cache write above the input price; OpenAI-backed
+    # harnesses record no cache writes, so there it is the lost discount.
+    price = "at the higher cache-write price" if usage.cache_creation_tokens else "without the cache discount"
+    sender = "summarizing" if compacting else "sending it" if blocking else "this prompt"
+    facts = (f"this {tokens}-token conversation's {life}prompt cache expired {ago} ago{assumed}, so {sender}"
+             f" re-sends all {tokens} tokens {price} (threshold: {floor_words}+ tokens)")
+    cheaper = "run /clear for a cheap fresh session" if claude else "start a new session"
+    if session_id:
+        cheaper += f" (reopen this one later: claude --resume {session_id})" if claude else f" (this session: {session_id})"
     if blocking and compacting:
-        head = (
-            f"ar:cache held /compact. The prompt cache expired {ago} ago, so summarizing\n"
-            f"re-sends about {tokens} tokens without the cache-read discount."
-        )
+        head = f"autorun cost saver held /compact: {facts}. Run /compact again to pay once, or {cheaper}."
         sections = [
             # Not `/ar:cache ok`: on Claude Code that is a model request at
             # the same price, and it would not run the compaction.
-            ("Run the same /compact again to proceed once.", [], ""),
             *sections,
             ("Warn without holding:", ["/ar:cache warn"], ""),
         ]
     elif blocking:
-        head = (
-            f"ar:cache held this prompt. The prompt cache expired {ago} ago, so sending it\n"
-            f"re-writes about {tokens} tokens at the cache-write price."
-        )
+        head = f"autorun cost saver held this prompt: {facts}. Send the same text again to pay once, or {cheaper}."
         sections = [
-            ("Send the same prompt again to proceed once, or use:", ["/ar:cache ok"], ""),
+            ("Also proceeds once:", ["/ar:cache ok"], ""),
             *sections,
             ("Warn without holding:", ["/ar:cache warn"], ""),
         ]
     else:
-        head = (
-            f"ar:cache: the prompt cache expired {ago} ago{assumed}.\n"
-            f"Sending this prompt re-writes about {tokens} tokens at the cache-write price."
-        )
+        head = f"autorun cost notice (prompt sent): {facts}. To save next time, {cheaper}."
         if offer_hold:
             sections.insert(0, ("Hold prompts in this session:", ["/ar:cache on"], ""))
         if guessed:
@@ -1226,13 +1245,15 @@ def _render_status(session_id: str, cli_type: str | None = None) -> str:
     if action == "block" and not _hold_opted_in(entry):
         prompt_label = "hold in Claude Code terminal and desktop; warn elsewhere"
     lines = [
-        f"ar:cache [{scope}] — {toggle_label} — cli: {cli}",
+        f"ar:cache [{scope}] — tool-time thresholds {toggle_label} — cli: {cli}",
         f"prompt-time expiry check: {prompt_label}"
         f"{' (default)' if entry is None else ''}, context of"
         f" {_expired_min_tokens(cfg):,} tokens or more",
         "cache lifetime: the session record's, else "
         + (f"{_duration_words(cfg.cache_age_max_seconds)} (your `age`)" if cfg.cache_age_max_seconds
-           else f"an assumed {_duration_words(CONFIG['cache_guard_default_lifetime_seconds'])} (never holds a prompt)"
+           else f"an assumed {_duration_words(CONFIG['cache_guard_default_lifetime_seconds'])}"
+           f" ({_duration_words(CONFIG['cache_guard_openai_assumed_lifetime_seconds'])} for OpenAI-backed records;"
+           " never holds a prompt)"
            if CONFIG["cache_guard_default_lifetime_seconds"] else "none (no check)"),
         "thresholds:",
     ]

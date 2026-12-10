@@ -42,6 +42,7 @@ import shutil
 import sys
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -67,7 +68,7 @@ UNREADABLE_BYTES = (
 )
 
 EXPIRED_NOTICE = "cache expired"  # section 5.4.2 item 4: "this session's prompt cache expired ..."
-RESEND_LINE = "Send the same prompt again"
+RESEND_LINE = "Send the same text again"
 TOOL_TIME_HINTS = ("Tripped axes", "/ar:cache ok 3", "/ar:cache set ratio", "/ar:cache set read", "/ar:cache set age")
 
 
@@ -272,6 +273,18 @@ def test_cache_ok_lets_the_next_prompt_through_once(clock):
     session.command("ar:cache ok")  # nothing held: the ok waits for the next prompt
     assert not blocked(session.prompt("Now update the changelog.")), "/ar:cache ok did not pass the next prompt"
     assert blocked(session.prompt("Then run the tests.")), "one /ar:cache ok passed more than one prompt"
+
+
+def test_the_first_line_of_a_hold_says_what_why_the_cost_and_both_ways_out(clock):
+    """Claude Code prints the reason after "blocked by hook:", and readers stop
+    at the first line, so every fact a newcomer needs must be on it."""
+    session = armed(EXPIRED_1H)
+    held = session.prompt("Continue with the refactor.")
+    first = (held.get("reason") or held.get("systemMessage") or "").splitlines()[0]
+    for fact in ("cost saver held this prompt", "-token conversation", "1 h prompt cache expired",
+                 "threshold: 100k+ tokens", "Send the same text again", "/clear",
+                 f"claude --resume {session.id}"):
+        assert fact in first, f"{fact!r} is not on the first line: {first!r}"
 
 
 def test_resending_the_blocked_text_passes_and_other_text_still_blocks(clock):
@@ -604,7 +617,7 @@ def test_a_manual_compact_on_an_expired_cache_is_held_until_it_is_run_again(cloc
     session = Session("claude", EXPIRED_1H)
     held = session.compact()
     assert set(held) == {"decision", "reason"} and held["decision"] == "block", held
-    assert "held /compact" in held["reason"] and "Run the same /compact again" in held["reason"]
+    assert "held /compact" in held["reason"] and "Run /compact again" in held["reason"]
     assert "/ar:cache ok" not in held["reason"], "the hold offered a command that costs a full request"
     assert not session.compact(), "the same /compact was held twice"
     assert blocked(session.compact("keep the test results")), "other instructions passed on the first's hold"
@@ -1177,6 +1190,29 @@ def test_pi_record_without_lifetime_guesses_five_minutes_until_age_is_set(clock,
     young = armed(PI_NO_LIFETIME, cli_type)
     young.command("ar:cache set age 3h")
     assert outcome(young.prompt("Continue with the refactor.")) == "silent", "the 2 h-old record is inside a 3 h age"
+
+
+def test_an_openai_backed_pi_record_assumes_one_hour_not_five_minutes(clock, tmp_path):
+    """Pi on openai-codex kept its cache after 30-40 idle minutes 91% of the
+    time; a 5-minute guess warned falsely. 40 minutes is silent, 2 hours warns."""
+    def openai_copy(idle_minutes: int | None) -> Path:
+        path = tmp_path / f"pi_openai_{idle_minutes}.jsonl"
+        rows = []
+        for line in PI_NO_LIFETIME.read_text().splitlines():
+            row = json.loads(line)
+            message = row.get("message") or {}
+            if message.get("role") == "assistant":
+                message.update(api="openai-codex-responses", provider="openai-codex")
+                if idle_minutes is not None:
+                    row["timestamp"] = datetime.fromtimestamp(NOW - idle_minutes * 60, timezone.utc).isoformat()
+            rows.append(json.dumps(row))
+        path.write_text("\n".join(rows) + "\n")
+        return path
+
+    assert outcome(armed(openai_copy(40), "pi").prompt("Continue with the refactor.")) == "silent"
+    late = armed(openai_copy(None), "pi").prompt("Continue with the refactor.")
+    assert not blocked(late), late
+    assert "assuming a 1 h lifetime" in text_of(late), late
 
 
 def test_a_guessed_lifetime_never_holds_a_prompt_even_where_holding_works(clock, tmp_path):

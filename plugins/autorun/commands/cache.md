@@ -20,10 +20,9 @@ only warn by default when cache data is available.
 Example hold in Claude Code:
 
 ```
-ar:cache held this prompt. The prompt cache expired 5 h 48 m ago, so sending it
-re-writes about 257k tokens at the cache-write price.
+autorun cost saver held this prompt: this 257k-token conversation's 1 h prompt cache expired 4 h 48 m ago, so sending it re-sends all 257k tokens at the higher cache-write price (threshold: 100k+ tokens). Send the same text again to pay once, or run /clear for a cheap fresh session (reopen this one later: claude --resume <session-id>).
 
-Send the same prompt again to proceed once, or use:
+Also proceeds once:
   /ar:cache ok
 Cut the cost:
   /clear
@@ -120,9 +119,9 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | --- | --- | --- |
 | Claude Code | yes, with the lifetime written | terminal and desktop hold by default; other entrypoints warn unless you opt in with `/ar:cache on` |
 | Codex | no; usage is in `event_msg` records autorun does not read | silent |
-| Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 5 minutes (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
+| Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
 | Gemini CLI, Qwen Code | not confirmed | warns when cache data is found, using the same lifetime rule; never blocks |
-| Antigravity, OpenCode | not confirmed | untested; the check runs on their prompt event and stays silent when it finds no cache data |
+| Antigravity, OpenCode | no: Antigravity keeps conversations in SQLite with protobuf blobs; the OpenCode plugin passes no transcript | silent |
 | ForgeCode | sends autorun no events | not applicable |
 
 A response that arrives after the lifetime while a turn is already running
