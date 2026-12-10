@@ -543,6 +543,8 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
     api = str(msg.get("api") or msg.get("provider") or "") if isinstance(msg, dict) else ""
     if lifetime is None and "openai" in api.lower():
         assumed = CONFIG["cache_guard_openai_assumed_lifetime_seconds"] or None
+    elif lifetime is None and cli == "gemini":
+        assumed = CONFIG["cache_guard_gemini_assumed_lifetime_seconds"] or None
 
     # Clock-skew handling: far-future timestamps (beyond tolerance) → age = None
     # (fail-open), not clamped 0 which would silently suppress age-axis trips.

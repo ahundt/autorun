@@ -55,7 +55,8 @@ marketplace itself carries a separate `version` field.
    inside `{"$set": {"messages": [...]}}` lines) and older single-file
    `.json` sessions, which the reader skipped before. Gemini and Qwen count
    cached tokens inside the prompt total, so the context size no longer adds
-   them twice. The lifetime stays the 5-minute guess (warn only). On this
+   them twice. Gemini CLI records assume a 30-minute lifetime (CONFIG
+   `cache_guard_gemini_assumed_lifetime_seconds`; warn only). On this
    project's Gemini sessions the next request still read the cache after
    10-30 idle minutes 46% of the time and after 30-60 minutes 15% of the
    time (n=94 and 20).

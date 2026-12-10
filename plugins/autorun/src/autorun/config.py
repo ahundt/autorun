@@ -969,6 +969,12 @@ CONFIG = {
     # one hour is where a miss becomes likelier. Only warns; 0 falls back to
     # the default above.
     "cache_guard_openai_assumed_lifetime_seconds": 3600.0,
+    # Assumed lifetime for Gemini CLI records. Gemini documents no fixed
+    # implicit-cache lifetime; on this project's Gemini sessions the next
+    # request still read the cache after 5-10 minutes 72% of the time, after
+    # 10-30 minutes 46%, after 30-60 minutes 15% (n=132, 94, 20). Warn only:
+    # Gemini's BeforeAgent hook is feedback-only here. 0 uses the default.
+    "cache_guard_gemini_assumed_lifetime_seconds": 1800.0,
     # A backend-specific assumed lifetime (above) may hold a prompt once the
     # idle time is at least this many times it; below that it only warns.
     # Measured for OpenAI-backed Pi sessions: after 2-4 idle hours 2/31 next
