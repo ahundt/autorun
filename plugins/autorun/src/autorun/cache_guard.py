@@ -345,7 +345,9 @@ class UsageReading:
 # without paying O(file_size) on every PreToolUse.
 _TAIL_RETRY_BYTES        = CONFIG["cache_guard_jsonl_retry_bytes"]
 
-_ASSISTANT_TYPES = frozenset({"assistant", "model"})
+# Antigravity's transcript.jsonl (hook field transcriptPath) writes one
+# PLANNER_RESPONSE row per model call, with its usage as top-level fields.
+_ASSISTANT_TYPES = frozenset({"assistant", "model", "planner_response"})
 _TIMESTAMP_KEYS  = ("timestamp", "time", "created_at", "createdAt", "ts")
 
 
@@ -437,6 +439,8 @@ def _extract_usage_dict(entry: dict) -> "dict | None":
     model = entry.get("model")
     if isinstance(model, dict):
         candidates.append(model.get("usage"))
+    if "input_tokens" in entry:
+        candidates.append(entry)  # Antigravity: input_tokens, cache_read_tokens on the row itself
     for cand in candidates:
         if isinstance(cand, dict) and cand:
             return cand
@@ -457,7 +461,8 @@ def _usage_from_assistant(entry: dict, usage: dict, *, cli: str) -> UsageReading
 
     input_tokens   = _first_int("input_tokens", "promptTokenCount", "prompt_tokens", "input")
     cache_read     = _first_int("cache_read_input_tokens", "cachedContentTokenCount",
-                                "cached_content_token_count", "cache_read", "cacheRead")
+                                "cached_content_token_count", "cache_read", "cacheRead",
+                                "cache_read_tokens")
     cache_creation = _first_int("cache_creation_input_tokens", "cache_creation",
                                 "cache_creation_tokens", "cacheWrite")
 

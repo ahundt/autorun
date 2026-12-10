@@ -39,6 +39,16 @@ marketplace itself carries a separate `version` field.
    idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
    2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
    after 2-4 idle hours 2 of 31 next requests still hit the cache.
+6. `/ar:cache` now reads Antigravity (`agy`) sessions. Its hooks send
+   `transcriptPath`, which names
+   `brain/<conversation-id>/.system_generated/logs/transcript.jsonl`; each
+   `PLANNER_RESPONSE` row there records `input_tokens` (uncached) and
+   `cache_read_tokens`, so the context size is exact. The row records no
+   cache lifetime, so the first prompt of a turn gets a notice using the
+   5-minute guess or your `/ar:cache set age`, and is never held. Measured on
+   this machine's Gemini-backed Antigravity sessions, the cache was sometimes
+   still read after 47 minutes and 2 hours and sometimes missed after 5, so no
+   longer guess fits.
 
 ## [1.0.0rc5] - 2026-12-06
 
