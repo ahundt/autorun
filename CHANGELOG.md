@@ -39,6 +39,16 @@ marketplace itself carries a separate `version` field.
    idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
    2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
    after 2-4 idle hours 2 of 31 next requests still hit the cache.
+6. `/ar:cache` now reads Gemini CLI 0.51 session files
+   (`~/.gemini/tmp/<project>/chats/session-*.jsonl`: `type: "gemini"`
+   messages with `tokens.input` and `tokens.cached`, including messages
+   inside `{"$set": {"messages": [...]}}` lines) and older single-file
+   `.json` sessions, which the reader skipped before. Gemini and Qwen count
+   cached tokens inside the prompt total, so the context size no longer adds
+   them twice. The lifetime stays the 5-minute guess (warn only). On this
+   project's Gemini sessions the next request still read the cache after
+   10-30 idle minutes 46% of the time and after 30-60 minutes 15% of the
+   time (n=94 and 20).
 
 ## [1.0.0rc5] - 2026-12-06
 
