@@ -359,7 +359,9 @@ def _run_pi_adapter_driver(
                     while not data.endswith(b"\n"):
                         data += conn.recv(65536)
                     frames.append(json.loads(data))
-                    conn.sendall((json.dumps(response) + "\n").encode())
+                    # A callable answers from the frame, e.g. through autorun's real daemon.
+                    answer = response(frames[-1]) if callable(response) else response
+                    conn.sendall((json.dumps(answer) + "\n").encode())
         finally:
             daemon.close()
 

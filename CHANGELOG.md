@@ -39,6 +39,17 @@ marketplace itself carries a separate `version` field.
    idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
    2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
    after 2-4 idle hours 2 of 31 next requests still hit the cache.
+6. `/ar:cache` can now hold a prompt in Pi and Prime Agent, which before only
+   warned because their prompt check ran in `before_agent_start`, which cannot
+   cancel a prompt. The extension now checks a prompt the user typed from
+   Pi's `input` event, drops it there when the check holds it, shows the
+   reason, and puts the text back in the editor so Enter resends it. The
+   terminal UI holds by default under the same conditions as Claude Code;
+   print mode warns unless the session opts in with `/ar:cache on`. Prompts
+   sent over RPC or by an extension, and messages queued during a turn, are
+   never checked. `/ar cache ok` after a hold now starts a turn with the held
+   prompt in Pi too. One prompt still runs the prompt handlers once: the
+   following `before_agent_start` reuses the answer from `input`.
 
 ## [1.0.0rc5] - 2026-12-06
 

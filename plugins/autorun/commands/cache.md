@@ -13,10 +13,12 @@ prompt as the user's message for this turn; this command needs no reply.
 ## What you see
 
 Autorun holds prompts by default in the Claude Code terminal, the Claude
-desktop app and T3 Code when they would re-write an expired cache of 100,000
-tokens or more. Prompts T3 Code marks as sent by another agent or a scheduled
-task (`[T3 Code: ...`) are never held. Other SDK hosts, unknown entrypoints
-and other harnesses only warn by default when cache data is available.
+desktop app, T3 Code, and the Pi and Prime Agent terminal UI when they would
+re-write an expired cache of 100,000 tokens or more. Prompts T3 Code marks as
+sent by another agent or a scheduled task (`[T3 Code: ...`) are never held,
+and neither are Pi prompts sent over RPC or by an extension. Other SDK hosts,
+unknown entrypoints and other harnesses only warn by default when cache data
+is available.
 
 Example hold in Claude Code:
 
@@ -120,7 +122,7 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | --- | --- | --- |
 | Claude Code | yes, with the lifetime written | terminal, desktop app and T3 Code hold by default; other entrypoints warn unless you opt in with `/ar:cache on` |
 | Codex | no; usage is in `event_msg` records autorun does not read | silent |
-| Pi, Prime Agent | yes, with no lifetime | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). These harnesses cannot stop a prompt from a hook, so `on` also warns |
+| Pi, Prime Agent | yes, with no lifetime | uses the lifetime you set with `/ar:cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api` contains "openai"; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see below). A prompt typed in the terminal UI is checked from Pi's `input` event and held like Claude Code's (a set age, or past twice the assumed lifetime); the text goes back in the editor, so Enter resends it. Print mode warns unless you opt in with `/ar:cache on`; RPC and extension prompts and messages queued during a turn are not checked |
 | Gemini CLI, Qwen Code | not confirmed | warns when cache data is found, using the same lifetime rule; never blocks |
 | Antigravity, OpenCode | no: Antigravity keeps conversations in SQLite with protobuf blobs; the OpenCode plugin passes no transcript | silent |
 | ForgeCode | sends autorun no events | not applicable |

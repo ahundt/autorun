@@ -72,8 +72,10 @@ or they reach the live daemon; spec:
    the cache gate reads its `cache/toggle` state through
    `cache_guard._toggle_enabled`. One exception: the cache guard's
    prompt-time expiry check holds by default in the Claude Code terminal, the
-   Claude desktop app and T3 Code (whose automated prompts start with
-   `[T3 Code: ` and are harness-authored). Other entrypoints and harnesses
+   Claude desktop app, T3 Code (whose automated prompts start with
+   `[T3 Code: ` and are harness-authored) and the Pi/Prime terminal UI (checked
+   from Pi's `input` event, the only one that can drop a prompt; the
+   `before_agent_start` frame reuses that answer). Other entrypoints and harnesses
    warn when cache data exists. `/ar:cache on` opts a session into holding
    where supported; a guessed lifetime holds only past
    `cache_guard_assumed_hold_factor` times a backend-specific guess.

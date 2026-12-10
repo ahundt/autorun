@@ -237,6 +237,10 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
   // Author of the prompt the latest input event carried, for the
   // before_agent_start frame that follows it.
   let pendingPromptAuthor: "user" | "automation" | undefined;
+  // The daemon's answer to the UserPromptSubmit frame the input event already
+  // sent, for the before_agent_start that follows, so one prompt runs the
+  // prompt handlers once. null: sent, and the daemon did not answer.
+  let pendingPromptResponse: Record<string, any> | null | undefined;
 
   function disposeChildBridgeRegistration(): void {
     const registration = childBridgeRegistration;
@@ -274,6 +278,14 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
     });
   }
 
+  function showUser(message: string, ctx: ExtensionContext, level: "info" | "warning" = "info"): void {
+    if (ctx.mode === "print") {
+      process.stdout.write(message + "\n");
+      return;
+    }
+    ctx.ui.notify(message, level);
+  }
+
   function deliverCommandResponse(response: Record<string, any>, ctx: ExtensionContext): void {
     const message = responseMessage(response);
     if (response?._autorun_bridge?.starts_agent_turn === true) {
@@ -283,11 +295,16 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
       );
       return;
     }
-    if (ctx.mode === "print") {
-      process.stdout.write(message + "\n");
-      return;
+    // A reply whose model text differs from what the user is shown asks for a
+    // turn: `/ar cache ok` after a hold carries the held prompt there.
+    const forModel = response?.hookSpecificOutput?.additionalContext;
+    if (typeof forModel === "string" && forModel && forModel !== message) {
+      pi.sendMessage(
+        { customType: "autorun-command", content: forModel, display: false },
+        { triggerTurn: true, ...(ctx.isIdle() ? {} : { deliverAs: "followUp" }) },
+      );
     }
-    ctx.ui.notify(message, "info");
+    showUser(message, ctx);
   }
 
   pi.registerTool({
@@ -391,22 +408,62 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
     // Recorded before the prefix test: `ar ok` (a space) fails it and reaches
     // autorun only through before_agent_start, which has no source of its own.
     pendingPromptAuthor = promptAuthorOf(event.source);
-    if (!/^\/?ar[:\-]/i.test(event.text.trim())) return { action: "continue" };
-    const response = await bridge.runCommandResponse(
-      event.text, ctx.cwd, sessionId(ctx), runtimeMetadata(ctx, pi), pendingPromptAuthor,
-    );
-    // A prefix is not a command. `ar-` is a registered spelling here, so the
-    // guard is right to look, but claiming the input on the prefix alone
-    // swallowed ordinary prose: `ar-archive the release notes` never reached
-    // the model and the user got an unknown-command notice instead.
-    //
-    // Only the command registry can tell the two apart, and it already does:
-    // `response_projection_v2` attaches `_autorun_bridge` exactly when
-    // `_find_command` matched, so its absence means this was just text.
-    if (response?._autorun_bridge === undefined) return { action: "continue" };
-    pendingPromptAuthor = undefined;
-    deliverCommandResponse(response, ctx);
-    return { action: "handled" };
+    pendingPromptResponse = undefined;
+    if (/^\/?ar[:\-]/i.test(event.text.trim())) {
+      const response = await bridge.runCommandResponse(
+        event.text, ctx.cwd, sessionId(ctx), runtimeMetadata(ctx, pi), pendingPromptAuthor,
+      );
+      // A prefix is not a command. `ar-` is a registered spelling here, so the
+      // guard is right to look, but claiming the input on the prefix alone
+      // swallowed ordinary prose: `ar-archive the release notes` never reached
+      // the model and the user got an unknown-command notice instead.
+      //
+      // Only the command registry can tell the two apart, and it already does:
+      // `response_projection_v2` attaches `_autorun_bridge` exactly when
+      // `_find_command` matched, so its absence means this was just text.
+      if (response?._autorun_bridge !== undefined) {
+        pendingPromptAuthor = undefined;
+        deliverCommandResponse(response, ctx);
+        return { action: "handled" };
+      }
+    }
+    // A steer or follow-up joins the running turn: no before_agent_start
+    // follows it, and a turn in progress means the cache is warm.
+    if (event.streamingBehavior !== undefined) {
+      pendingPromptAuthor = undefined;
+      return { action: "continue" };
+    }
+    // Only this event can still stop a prompt (before_agent_start cannot), so
+    // the user's own prompt is checked here, where the autorun cost saver may
+    // hold it on an expired prompt cache. RPC and extension input never is.
+    if (pendingPromptAuthor !== "user") return { action: "continue" };
+    try {
+      const response = await bridge.askDaemon({
+        ...frame(ctx, "UserPromptSubmit", pi),
+        prompt: event.text,
+        prompt_author: "user",
+        // Pi's run mode: "tui" is where a person types (Platform.human_prompt_entrypoints).
+        harness_entrypoint: ctx.mode,
+      });
+      const held = denialReason(response);
+      if (!held) {
+        pendingPromptResponse = response ?? null;
+        return { action: "continue" };
+      }
+      pendingPromptAuthor = undefined;
+      showUser(held, ctx, "warning");
+      try {
+        // Put the text back so Enter resends it; the resend passes the hold.
+        if (ctx.mode === "tui") ctx.ui.setEditorText(event.text);
+      } catch {
+        // The notice already says to send the same text again.
+      }
+      return { action: "handled" };
+    } catch {
+      // Fail open, and before_agent_start does not ask again: it cannot hold.
+      pendingPromptResponse = null;
+      return { action: "continue" };
+    }
   });
 
   pi.on("session_start", async (event, ctx) => {
@@ -444,8 +501,10 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
     // Used once: a prompt that arrives without its own input event is not
     // credited to the user who typed the one before.
     const promptAuthor = pendingPromptAuthor ?? "automation";
+    const answered = pendingPromptResponse;
     pendingPromptAuthor = undefined;
-    const response = await bridge.askDaemon({
+    pendingPromptResponse = undefined;
+    const response = answered !== undefined ? answered : await bridge.askDaemon({
       ...frame(ctx, "UserPromptSubmit", pi),
       prompt: event.prompt,
       prompt_author: promptAuthor,

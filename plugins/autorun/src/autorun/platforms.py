@@ -1144,7 +1144,12 @@ OPENCODE_HOOKS = HookProtocol("opencode")
 # Pi's TypeScript extension consumes the shared dual-shape response in-process.
 # Tool denial becomes `{ block: true, reason }`; Stop rejection is translated
 # into a hidden custom continuation message after `agent_settled`.
-PI_HOOKS = HookProtocol("pi")
+# UserPromptSubmit: the extension sends the user's prompt from Pi's `input`
+# event, whose `{ action: "handled" }` result drops it before any model
+# request (Pi 1.9.0 agent-session.ts:_runInputHandlers), so a block holds it.
+# The `before_agent_start` frame, which cannot stop a prompt, carries only
+# prompts not credited to the user, which the cache check never holds.
+PI_HOOKS = HookProtocol("pi", context_events_with_block_decision=frozenset({"UserPromptSubmit"}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -2244,6 +2249,10 @@ PI = register(
         ),
         # session_start reason "fork" (Pi 1.0.4 dist/core/extensions/types.d.ts).
         fork_session_start_sources=("fork",),
+        # The extension's input-time frame names ctx.mode ("tui" | "rpc" |
+        # "json" | "print", Pi 1.9.0 core/extensions/types.ts ExtensionMode).
+        # Print mode's own prompts also arrive with source "interactive".
+        human_prompt_entrypoints=frozenset({"tui"}),
         config_dir="~/.pi/agent/",
         config_dir_env_vars=("PI_CODING_AGENT_DIR",),
         skill_search_routes=(ConfigDirSkills("skills"),),
