@@ -701,7 +701,8 @@ class TestEventContext:
         assert response["systemMessage"] == "Success message"
 
     def test_respond_deny(self):
-        """A prompt denial rejects the prompt on Claude and stays feedback on Pi."""
+        """A prompt denial rejects the prompt on Claude and Pi (whose extension
+        enforces it at Pi's `input` event) and stays feedback on OpenCode."""
         ctx = EventContext(session_id="test", event="UserPromptSubmit")
         response = ctx.respond("deny", "Blocked")
 
@@ -711,7 +712,11 @@ class TestEventContext:
         assert response["decision"] == "block"
         assert response["reason"] == "Blocked"
 
-        feedback = EventContext(session_id="test", event="UserPromptSubmit", cli_type="pi").respond("deny", "Blocked")
+        held = EventContext(session_id="test", event="UserPromptSubmit", cli_type="pi").respond("deny", "Blocked")
+        assert held["continue"] is True
+        assert held["decision"] == "block"
+
+        feedback = EventContext(session_id="test", event="UserPromptSubmit", cli_type="opencode").respond("deny", "Blocked")
         assert feedback["continue"] is True
         assert feedback["decision"] == "approve"
 
