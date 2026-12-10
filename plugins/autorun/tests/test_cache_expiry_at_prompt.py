@@ -1200,6 +1200,77 @@ def test_the_expiry_test_reads_the_written_lifetime_and_the_floor(clock, tmp_pat
 # ─── Pi and Prime Agent: no lifetime, so only a user-set age speaks ───────
 
 
+# ─── OpenCode: the plugin sends the last response's record in the frame ───
+
+# What `client.session.messages` returned in a sanitized session; the last
+# entry is an aborted request with zero tokens, which the plugin skips.
+OPENCODE_MESSAGES = FIXTURES / "opencode_session_messages_idle_2h_250k_tokens.json"
+
+
+def opencode_record(idle_seconds: float | None = None, provider: str = "anthropic") -> dict:
+    """The fields the plugin sends: the newest assistant message with tokens."""
+    info = json.loads(OPENCODE_MESSAGES.read_text())[1]["info"]
+    record = {key: info[key] for key in ("providerID", "modelID", "tokens", "time")}
+    record["providerID"] = provider
+    if idle_seconds is not None:
+        record["time"] = {**record["time"], "completed": int((NOW - idle_seconds) * 1000)}
+    return record
+
+
+def opencode_prompt(daemon, session_id: str, prompt: str, record: dict | None) -> dict | None:
+    from test_prompt_author_guard import send_frame
+
+    frame = {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": session_id,
+        "prompt": prompt,
+        "prompt_author": "user",
+        "cli_type": "opencode",
+        "cwd": str(FIXTURES),
+    }
+    if record is not None:
+        frame["last_response_usage"] = record
+    return send_frame(daemon, frame)
+
+
+@pytest.fixture
+def opencode_daemon(monkeypatch):
+    from autorun.core import AutorunDaemon
+
+    monkeypatch.delenv("AUTORUN_SESSION_ID", raising=False)
+    monkeypatch.delenv("AUTORUN_USE_IDENTITY", raising=False)
+    return AutorunDaemon(app)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        (opencode_record(), "notice"),  # 2 h idle, 250k tokens, 5 m guess
+        (opencode_record(idle_seconds=120), "silent"),
+        (opencode_record(idle_seconds=40 * 60, provider="openai"), "silent"),  # inside the 1 h OpenAI guess
+        (opencode_record(provider="openai"), "notice"),
+        (None, "silent"),  # no record: nothing to measure
+    ],
+)
+def test_an_opencode_frame_record_warns_through_the_daemon(clock, opencode_daemon, record, expected):
+    session_id = f"opencode-{uuid.uuid4().hex[:10]}"
+    response = opencode_prompt(opencode_daemon, session_id, "Continue with the refactor.", record)
+    assert outcome(response) == expected, response
+    if expected == "notice":
+        lifetime = "1 h" if record["providerID"] == "openai" else "5 m"
+        assert f"assuming a {lifetime} lifetime" in text_of(response), response
+
+
+def test_opencode_warns_but_never_holds_even_when_switched_on(clock, opencode_daemon):
+    """A throwing chat.message hook loses its reason in OpenCode (HTTP 500), so no hold."""
+    session_id = f"opencode-{uuid.uuid4().hex[:10]}"
+    opencode_prompt(opencode_daemon, session_id, "ar:cache on", None)
+    opencode_prompt(opencode_daemon, session_id, "ar:cache set age 1h", None)
+    response = opencode_prompt(opencode_daemon, session_id, "Continue with the refactor.", opencode_record())
+    assert outcome(response) == "notice", response
+    assert RESEND_LINE not in text_of(response), response
+
+
 @pytest.mark.parametrize("cli_type", ["pi", "prime"])
 def test_pi_record_without_lifetime_guesses_five_minutes_until_age_is_set(clock, cli_type):
     guess = armed(PI_NO_LIFETIME, cli_type).prompt("Continue with the refactor.")

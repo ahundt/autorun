@@ -615,6 +615,11 @@ def normalize_hook_payload(payload: dict, truncate_transcript: bool = True) -> d
         "fully_idle": payload.get("fullyIdle"),
         # Expanded at normalise time so downstream consumers can read a filesystem-ready path.
         "transcript_path": os.path.expanduser(transcript_path) if transcript_path else None,
+        # The latest response's usage record, from a bridge with no transcript
+        # file to name (OpenCode's plugin). None when the frame has none.
+        "last_response_usage": (
+            payload["last_response_usage"] if isinstance(payload.get("last_response_usage"), dict) else None
+        ),
         "cwd": hook_payload_cwd(payload),
         # Codex SubagentStop keeps the parent's transcript in transcript_path
         # and identifies the child transcript separately. Preserve both: the
@@ -1861,6 +1866,7 @@ class EventContext:
         "_agent_transcript_path",
         "_chain_notifications",
         "_transcript_path",
+        "_last_response_usage",
         "_stop_hook_active",
         "_last_assistant_message",
         "_background_tasks",
@@ -1934,6 +1940,7 @@ class EventContext:
         host_task_list_tool: str | None = None,
         transcript_path: str = None,
         agent_transcript_path: str = None,
+        last_response_usage: "dict | None" = None,
         stop_hook_active: bool = False,
         last_assistant_message: str = "",
         background_tasks: List = None,
@@ -1983,6 +1990,7 @@ class EventContext:
         # Used by features that need to read raw usage / history (e.g. cache_guard).
         # Always present on hook-originated contexts; may be None for test / CLI contexts.
         object.__setattr__(self, "_transcript_path", transcript_path)
+        object.__setattr__(self, "_last_response_usage", last_response_usage or None)
         object.__setattr__(self, "_server_url", server_url or "")
         # The process that launched this hook (hook payload "_pid": the harness,
         # or its launcher). None when the caller did not say.
@@ -2066,6 +2074,19 @@ class EventContext:
         back to fail-open behaviour on ``None``.
         """
         return self._transcript_path
+
+    @property
+    def last_response_usage(self) -> "dict | None":
+        """Usage of the session's latest model response, sent in the frame by a
+        bridge that has no transcript file to name.
+
+        OpenCode's plugin sends the newest assistant message's own fields, as
+        its SDK's ``AssistantMessage`` type has them: ``providerID``,
+        ``modelID``, ``tokens`` ({input, output, reasoning, cache: {read,
+        write}}) and ``time`` ({created, completed}, epoch milliseconds).
+        ``None`` when the frame carried none.
+        """
+        return self._last_response_usage
 
     @property
     def server_url(self) -> str:
@@ -3841,6 +3862,7 @@ class AutorunDaemon:
                 harness_entrypoint=normalized["harness_entrypoint"],
                 transcript_path=normalized.get("transcript_path"),
                 agent_transcript_path=normalized.get("agent_transcript_path"),
+                last_response_usage=normalized["last_response_usage"],
                 stop_hook_active=normalized["stop_hook_active"],
                 last_assistant_message=normalized["last_assistant_message"],
                 background_tasks=normalized["background_tasks"],

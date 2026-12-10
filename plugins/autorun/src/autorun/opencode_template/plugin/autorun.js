@@ -199,6 +199,32 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
     }
   }
 
+  // The newest assistant message that reported usage, for the cache guard:
+  // OpenCode keeps no transcript file to name. With `limit`, OpenCode returns
+  // the newest messages, oldest first; chat.message fires before the new
+  // prompt is saved, so the last assistant entry is the previous response.
+  async function lastResponseUsage(sessionID) {
+    if (typeof client?.session?.messages !== "function") return undefined
+    try {
+      const messages = sessionInfo(await client.session.messages({
+        path: { id: sessionID },
+        query: { directory: String(directory ?? ""), limit: 4 },
+      }))
+      if (!Array.isArray(messages)) return undefined
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const info = messages[index]?.info
+        if (info?.role !== "assistant" || !info.tokens || !info.time) continue
+        const cache = info.tokens.cache ?? {}
+        // An aborted request records zero tokens and wrote no cache.
+        if (!((info.tokens.input ?? 0) + (cache.read ?? 0) + (cache.write ?? 0))) continue
+        return { providerID: info.providerID, modelID: info.modelID, tokens: info.tokens, time: info.time }
+      }
+    } catch {
+      // No reading means no cache notice; the prompt is never delayed by it.
+    }
+    return undefined
+  }
+
   await bridge.askDaemon({
     hook_event_name: "OpenCodeAttach",
     server_url: String(serverUrl ?? ""),
@@ -208,11 +234,15 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
   const hooks = {
     "chat.message": async (input, output) => {
       const prompt = promptText(output?.parts)
+      const author = await promptAuthor(input.sessionID, output?.parts)
+      // Only a user's prompt is checked against the cache, so only it pays the lookup.
+      const usage = author === "user" ? await lastResponseUsage(input.sessionID) : undefined
       const response = await bridge.askDaemon({
         hook_event_name: "UserPromptSubmit",
         session_id: input.sessionID,
         prompt,
-        prompt_author: await promptAuthor(input.sessionID, output?.parts),
+        prompt_author: author,
+        ...(usage ? { last_response_usage: usage } : {}),
         cwd: String(directory ?? ""),
       })
       const blocked = denialReason(response)

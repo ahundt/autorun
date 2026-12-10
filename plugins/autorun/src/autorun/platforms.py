@@ -1139,6 +1139,11 @@ NO_HOOKS = HookProtocol("none", stop_response_uses_only_decision_and_reason=True
 # contract; there is no exit-code channel and no ask dialog to answer, and
 # Claude's deny-blanking specialization exists only for its exit-2 stderr
 # duplication, which a socket does not have.
+# UserPromptSubmit stays feedback-only: a `chat.message` hook that throws does
+# stop the prompt before it is saved, but OpenCode 1.18.31 answers the client
+# with HTTP 500 "Unexpected server error. Check server logs for details." and
+# drops the reason (probed with `opencode serve` in a sandbox; no model
+# called), so a held prompt would fail without saying why or how to resend.
 OPENCODE_HOOKS = HookProtocol("opencode")
 
 # Pi's TypeScript extension consumes the shared dual-shape response in-process.

@@ -1,0 +1,14 @@
+[
+ {
+  "info": {"id": "msg_fixture0001", "sessionID": "ses_fixture0001", "role": "user", "time": {"created": 1794391110000}, "agent": "build", "model": {"providerID": "anthropic", "modelID": "claude-sonnet-4-5"}},
+  "parts": [{"id": "prt_fixture0001", "sessionID": "ses_fixture0001", "messageID": "msg_fixture0001", "type": "text", "text": "Refactor the parser."}]
+ },
+ {
+  "info": {"id": "msg_fixture0002", "sessionID": "ses_fixture0001", "role": "assistant", "parentID": "msg_fixture0001", "time": {"created": 1794391140000, "completed": 1794391200000}, "modelID": "claude-sonnet-4-5", "providerID": "anthropic", "mode": "build", "agent": "build", "path": {"cwd": "/project", "root": "/project"}, "cost": 0, "tokens": {"total": 250300, "input": 2000, "output": 300, "reasoning": 0, "cache": {"read": 240000, "write": 8000}}, "finish": "stop"},
+  "parts": [{"id": "prt_fixture0002", "sessionID": "ses_fixture0001", "messageID": "msg_fixture0002", "type": "text", "text": "Done."}]
+ },
+ {
+  "info": {"id": "msg_fixture0003", "sessionID": "ses_fixture0001", "role": "assistant", "parentID": "msg_fixture0001", "time": {"created": 1794391201000, "completed": 1794391210000}, "modelID": "claude-sonnet-4-5", "providerID": "anthropic", "mode": "build", "agent": "build", "path": {"cwd": "/project", "root": "/project"}, "cost": 0, "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}},
+  "parts": []
+ }
+]

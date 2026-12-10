@@ -79,6 +79,14 @@ marketplace itself carries a separate `version` field.
    never checked. `/ar cache ok` after a hold now starts a turn with the held
    prompt in Pi too. One prompt still runs the prompt handlers once: the
    following `before_agent_start` reuses the answer from `input`.
+10. `/ar:cache` now warns in OpenCode. The plugin has no transcript file to
+   name, so before each prompt you type it reads the newest response's token
+   counts through OpenCode's SDK (`client.session.messages`, the newest 4
+   messages) and sends them with the prompt. Lifetime: an assumed 1 hour for
+   an OpenAI provider, else 5 minutes, or what `/ar:cache set age` sets. It
+   warns and never holds: a prompt the plugin stops gets OpenCode's
+   "Unexpected server error" (HTTP 500) with the reason dropped (OpenCode
+   1.18.31).
 
 ## [1.0.0rc5] - 2026-12-06
 

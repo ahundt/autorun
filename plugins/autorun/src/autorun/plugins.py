@@ -964,6 +964,7 @@ def _transcript_policy_context(ctx: EventContext, prompt: str) -> EventContext:
         active_tools=ctx.active_tools,
         transcript_path=ctx.transcript_path,
         agent_transcript_path=ctx.agent_transcript_path,
+        last_response_usage=ctx.last_response_usage,
         stop_hook_active=ctx.stop_hook_active,
         last_assistant_message=ctx.last_assistant_message,
         background_tasks=list(ctx.background_tasks),
