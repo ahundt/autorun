@@ -423,7 +423,7 @@ Install into the standalone Gemini CLI with `--gemini`. The install needs Gemini
 
 ```bash
 autorun --install --gemini --force
-autorun --status --gemini      # lists ar@1.0.0rc5
+autorun --status --gemini      # lists ar@1.0.0rc6
 ```
 
 ### Other ways to install

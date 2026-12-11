@@ -9,6 +9,26 @@ marketplace itself carries a separate `version` field.
 
 ## [Unreleased]
 
+## [1.0.0rc6] - 2026-12-10
+
+1.0.0rc6 makes autorun's prompt-cache cost saver (`/ar:cache`) work in every
+harness autorun can read: it now holds a prompt that would re-send an expired
+cache in T3 Code and in the Pi and Prime Agent terminal UI too, and warns in
+Codex, Gemini CLI, Qwen Code, Antigravity and OpenCode, which were silent.
+The hold message now fits every fact on its first line, and the default
+threshold rises to 200,000 tokens.
+
+### Upgrading from 1.0.0rc5
+
+1. Quit and relaunch each installed coding CLI or app and start a new
+   session, because a session reads its hooks only when it starts. Config
+   files, task state and `/ar:` commands carry over.
+2. A prompt on a conversation of 100,000 to 199,999 tokens is no longer held
+   by default. To keep the 1.0.0rc5 threshold everywhere, put
+   `{"cache_guard_expired_min_tokens": 100000}` in
+   `~/.autorun/autorun.config.json`, or run
+   `/ar:cache set expired-min-tokens 100k` in one session.
+
 ### Changed
 
 1. The `/ar:cache` hold and notice now put every fact on their first line,
@@ -22,8 +42,8 @@ marketplace itself carries a separate `version` field.
    discount" (OpenAI-backed harnesses record no cache writes).
 2. A Pi or Prime Agent record answered by an OpenAI backend (`message.api`
    contains "openai") now assumes a 1-hour cache lifetime instead of 5
-   minutes (CONFIG `cache_guard_openai_assumed_lifetime_seconds`). On this
-   project's Pi sessions the next request still read the cache after 30-40
+   minutes (CONFIG `cache_guard_openai_assumed_lifetime_seconds`). On the
+   maintainer's Pi sessions the next request still read the cache after 30-40
    idle minutes 91% of the time, so the 5-minute guess warned falsely. OpenAI
    documents a 30-minute minimum for GPT-5.6 and later. Still a guess: it
    warns, and holds only as item 5 describes.
@@ -34,7 +54,7 @@ marketplace itself carries a separate `version` field.
    terminal and desktop app. Prompts T3 Code marks as sent by another agent or
    a scheduled task (`[T3 Code: the agent in ...`, `[T3 Code: scheduled task
    ...`) count as harness-authored on Claude Code and Codex and are never
-   held: they were 661 of 2,988 T3 Code prompts in this project's history.
+   held: they were 661 of 2,988 T3 Code prompts in the maintainer's history.
 5. A backend-specific assumed lifetime (item 2) may hold a prompt once the
    idle time is at least twice it (CONFIG `cache_guard_assumed_hold_factor`,
    2.0; 0 never holds on a guess). Measured on OpenAI-backed Pi sessions:
@@ -46,7 +66,7 @@ marketplace itself carries a separate `version` field.
    `cache_read_tokens`, so the context size is exact. The row records no
    cache lifetime, so the first prompt of a turn gets a notice using the
    5-minute guess or your `/ar:cache set age`, and is never held. Measured on
-   this machine's Gemini-backed Antigravity sessions, the cache was sometimes
+   the maintainer's Gemini-backed Antigravity sessions, the cache was sometimes
    still read after 47 minutes and 2 hours and sometimes missed after 5, so no
    longer guess fits.
 7. `/ar:cache` now reads Gemini CLI 0.51 session files
@@ -56,8 +76,8 @@ marketplace itself carries a separate `version` field.
    `.json` sessions, which the reader skipped before. Gemini and Qwen count
    cached tokens inside the prompt total, so the context size no longer adds
    them twice. Gemini CLI records assume a 30-minute lifetime (CONFIG
-   `cache_guard_gemini_assumed_lifetime_seconds`; warn only). On this
-   project's Gemini sessions the next request still read the cache after
+   `cache_guard_gemini_assumed_lifetime_seconds`; warn only). On the
+   maintainer's Gemini sessions the next request still read the cache after
    10-30 idle minutes 46% of the time and after 30-60 minutes 15% of the
    time (n=94 and 20).
 8. `/ar:cache` now reads Codex usage: the newest `token_count` event in the
@@ -65,7 +85,7 @@ marketplace itself carries a separate `version` field.
    assumed 1-hour lifetime, and no reading after a `compacted` item until the
    next response. Before, Codex was silent. Codex warns by default and holds
    only after `/ar:cache on`: its hook input does not say who typed a prompt,
-   and 542 of 549 Codex rollouts on the measuring machine were T3 Code
+   and 542 of 549 Codex rollouts on the maintainer's machine were T3 Code
    subagent threads whose prompts an agent wrote. The reader returned a
    reading for 547 of those 549 rollouts; the other 2 ended in a compaction.
 9. `/ar:cache` can now hold a prompt in Pi and Prime Agent, which before only
@@ -89,7 +109,7 @@ marketplace itself carries a separate `version` field.
    1.18.31).
 11. The default hold threshold rises from 100,000 to 200,000 tokens
    (`/ar:cache set expired-min-tokens` still changes it per session). Over 8
-   weeks of this project's Claude Code sessions, 200k stopped 11.5 expired
+   weeks of the maintainer's Claude Code sessions, 200k stopped 11.5 expired
    prompts a week instead of 19.8, about 42% fewer interruptions. The expired
    prompts it no longer stops cost 0.39% of weekly usage instead of 0.03%.
    The hold's "Check only larger contexts" suggestion now offers twice the
