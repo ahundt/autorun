@@ -87,6 +87,13 @@ marketplace itself carries a separate `version` field.
    warns and never holds: a prompt the plugin stops gets OpenCode's
    "Unexpected server error" (HTTP 500) with the reason dropped (OpenCode
    1.18.31).
+11. The default hold threshold rises from 100,000 to 200,000 tokens
+   (`/ar:cache set expired-min-tokens` still changes it per session). Over 8
+   weeks of this project's Claude Code sessions, 200k stopped 11.5 expired
+   prompts a week instead of 19.8, about 42% fewer interruptions. The expired
+   prompts it no longer stops cost 0.39% of weekly usage instead of 0.03%.
+   The hold's "Check only larger contexts" suggestion now offers twice the
+   current threshold.
 
 ## [1.0.0rc5] - 2026-12-06
 

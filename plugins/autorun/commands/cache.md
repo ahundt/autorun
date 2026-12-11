@@ -14,7 +14,7 @@ prompt as the user's message for this turn; this command needs no reply.
 
 Autorun holds prompts by default in the Claude Code terminal, the Claude
 desktop app, T3 Code, and the Pi and Prime Agent terminal UI when they would
-re-write an expired cache of 100,000 tokens or more. Prompts T3 Code marks as
+re-write an expired cache of 200,000 tokens or more. Prompts T3 Code marks as
 sent by another agent or a scheduled task (`[T3 Code: ...`) are never held,
 and neither are Pi prompts sent over RPC or by an extension. Other SDK hosts,
 unknown entrypoints and other harnesses only warn by default when cache data
@@ -23,7 +23,7 @@ is available.
 Example hold in Claude Code:
 
 ```
-autorun cost saver held this prompt: this 257k-token conversation's 1 h prompt cache expired 4 h 48 m ago, so sending it re-sends all 257k tokens at the higher cache-write price (threshold: 100k+ tokens). Send the same text again to pay once, or run /clear for a cheap fresh session (reopen this one later: claude --resume <session-id>).
+autorun cost saver held this prompt: this 257k-token conversation's 1 h prompt cache expired 4 h 48 m ago, so sending it re-sends all 257k tokens at the higher cache-write price (threshold: 200k+ tokens). Send the same text again to pay once, or run /clear for a cheap fresh session (reopen this one later: claude --resume <session-id>).
 
 Also proceeds once:
   /ar:cache ok
@@ -37,7 +37,7 @@ Turn off the global default (session settings still win):
 Warn without holding:
   /ar:cache warn
 Check only larger contexts:
-  /ar:cache set expired-min-tokens 200k
+  /ar:cache set expired-min-tokens 400k
 ```
 
 Commands appear in the active harness's spelling. Nothing is added to the
@@ -109,7 +109,7 @@ as non-user, and Claude Code's three known wrappers: `<task-notification>`,
 `<agent-message …>`, and `<cross-session-message …>`.
 
 ```
-/ar:cache set expired-min-tokens 200k   # check only contexts of 200,000 tokens or more; 0 checks every size
+/ar:cache set expired-min-tokens 400k   # check only contexts of 400,000 tokens or more; 0 checks every size
 /ar:cache                               # status: the prompt check's setting, the floor, thresholds, overrides
 ```
 

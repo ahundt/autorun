@@ -1120,7 +1120,8 @@ def _render_expired(
         if guessed:
             sections.insert(0, ("This session's record states no cache lifetime. Set the one your provider uses:",
                                 ["/ar:cache set age 1h"], ""))
-    sections.append(("Check only larger contexts:", ["/ar:cache set expired-min-tokens 200k"], ""))
+    larger = max(2 * floor, 200_000)
+    sections.append(("Check only larger contexts:", [f"/ar:cache set expired-min-tokens {larger // 1000}k"], ""))
     body = "\n".join(
         "\n".join([label, *(f"  {command}" for command in commands), *([note] if note else [])])
         for label, commands, note in sections

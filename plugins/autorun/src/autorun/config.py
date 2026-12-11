@@ -942,7 +942,10 @@ CONFIG = {
     # The prompt-time expiry check applies only to a context (input + cache
     # read + cache write tokens) at least this large. 0 checks every size.
     # `/ar:cache set expired-min-tokens <tokens>` overrides it per session.
-    "cache_guard_expired_min_tokens": 100_000,
+    # 200k: over 8 weeks of this project's Claude sessions it flagged 11.5
+    # expiry misses a week (1.85% of weekly usage) against 19.8 (2.22%) at
+    # 100k, and let 0.39% of usage through unflagged against 0.03%.
+    "cache_guard_expired_min_tokens": 200_000,
     # Unstored prompt-time action: "block" holds in the Claude Code terminal,
     # Claude desktop app and T3 Code. Other entrypoints and harnesses warn.
     # `/ar:cache on` opts a session into holding where supported; a guessed

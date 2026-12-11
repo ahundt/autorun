@@ -21,7 +21,7 @@ the whole context at the cache-write price. The check that catches it,
 ``expired``, trips when the time since the last response exceeds the
 lifetime that response wrote (3,600 s for ``ephemeral_1h_input_tokens``, 300 s
 for ``ephemeral_5m_input_tokens``) and the context (input + cache read +
-cache write) is at or above ``expired_min_tokens`` (default 100,000). At
+cache write) is at or above ``expired_min_tokens`` (default 200,000). At
 prompt time it is the only check that runs; ``ratio``, ``read`` and ``age``
 stay at tool time. ``/ar:cache on`` blocks, ``/ar:cache warn`` only tells,
 ``/ar:cache off`` stops both, and resending the same text passes.
@@ -237,7 +237,7 @@ def test_a_recorded_lifetime_counts_as_a_cache_without_the_aggregate_fields(cloc
     transcript = tmp_path / "usage.jsonl"
     transcript.write_text(json.dumps({
         "type": "assistant", "timestamp": clock.now - 600,
-        "message": {"usage": {"input_tokens": 120_000,
+        "message": {"usage": {"input_tokens": 240_000,
                               "cache_creation": {"ephemeral_5m_input_tokens": 100}}},
     }) + "\n")
     assert outcome(Session("claude", transcript).prompt("Continue.")) != "silent"
@@ -284,7 +284,7 @@ def test_the_first_line_of_a_hold_says_what_why_the_cost_and_both_ways_out(clock
     held = session.prompt("Continue with the refactor.")
     first = (held.get("reason") or held.get("systemMessage") or "").splitlines()[0]
     for fact in ("cost saver held this prompt", "-token conversation", "1 h prompt cache expired",
-                 "threshold: 100k+ tokens", "Send the same text again", "/clear",
+                 "threshold: 200k+ tokens", "Send the same text again", "/clear",
                  f"claude --resume {session.id}"):
         assert fact in first, f"{fact!r} is not on the first line: {first!r}"
 
@@ -1028,7 +1028,7 @@ def test_the_hold_message_puts_each_command_alone_on_a_line_to_copy(clock):
     reason = Session("claude", EXPIRED_1H).prompt("Continue with the refactor.")["reason"]
     lines = [line.strip() for line in reason.splitlines()]
     for command in ("/ar:cache ok", "/ar:cache off", "/ar:cache global off", "/ar:cache warn", "/clear",
-                    "/ar:cache set expired-min-tokens 200k"):
+                    "/ar:cache set expired-min-tokens 400k"):
         assert command in lines, f"{command!r} is not alone on a line: {reason}"
     assert next(i for i, line in enumerate(lines) if RESEND_LINE in line) < lines.index("/ar:cache ok"), reason
     assert len(lines) <= 20, f"the hold message grew to {len(lines)} lines: {reason}"
@@ -1182,7 +1182,7 @@ def test_the_expiry_test_reads_the_written_lifetime_and_the_floor(clock, tmp_pat
     assert not _expired_trip(reading(one_hour, 3599), default)
     assert _expired_trip(reading(one_hour, 3601), default)
     assert _expired_trip(reading(five_min, 301), default)
-    assert not _expired_trip(reading(one_hour, 7200, total=99_999), default), "below the 100k default floor"
+    assert not _expired_trip(reading(one_hour, 7200, total=199_999), default), "below the 200k default floor"
     assert _expired_trip(reading(None, 7200), default), "no lifetime and no age set: the 300 s default applies"
     assert not _expired_trip(reading(None, 200), default)
     assert not _expired_trip(reading(None, 1800), CacheGuardConfig(cache_age_max_seconds=3600)), "the user's age beats the default"
