@@ -23,7 +23,7 @@ is available.
 Example hold in Claude Code:
 
 ```
-autorun cost saver held this prompt: this 257k-token conversation's 1 h prompt cache expired 4 h 48 m ago, so sending it re-sends all 257k tokens at the higher cache-write price (threshold: 200k+ tokens). Send the same text again to pay once, or run /clear for a cheap fresh session (reopen this one later: claude --resume <session-id>).
+autorun cost saver held this prompt: 257k-token context, 1 h cache expired 4 h 48 m ago (threshold 200k); resending pays for all 257k at cache-write price. Send again to proceed, or /clear to save (resume later: claude --resume <session-id>).
 
 Also proceeds once:
   /ar:cache ok

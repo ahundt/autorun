@@ -626,7 +626,7 @@ class TestOneCacheDocument:
         assert not (plugin / "skills" / "cache").exists()
         body = (plugin / "commands" / "cache.md").read_text(encoding="utf-8")
         first_section = body.split("## ", 2)[1]
-        assert first_section.startswith("What you see") and "prompt cache expired" in first_section
+        assert first_section.startswith("What you see") and "cache expired" in first_section
         for switch in ("/ar:cache on", "/ar:cache warn", "/ar:cache off"):
             assert switch in body
 

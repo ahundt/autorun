@@ -1091,15 +1091,15 @@ def _render_expired(
     claude = cli_type == "claude"
     # Anthropic bills a cache write above the input price; OpenAI-backed
     # harnesses record no cache writes, so there it is the lost discount.
-    price = "at the higher cache-write price" if usage.cache_creation_tokens else "without the cache discount"
-    sender = "summarizing" if compacting else "sending it" if blocking else "this prompt"
-    facts = (f"this {tokens}-token conversation's {life}prompt cache expired {ago} ago{assumed}, so {sender}"
-             f" re-sends all {tokens} tokens {price} (threshold: {floor_words}+ tokens)")
-    cheaper = "run /clear for a cheap fresh session" if claude else "start a new session"
+    price = "at cache-write price" if usage.cache_creation_tokens else "uncached"
+    sender = "/compact pays" if compacting else "resending pays" if blocking else "this prompt paid"
+    facts = (f"{tokens}-token context, {life}cache expired {ago} ago{assumed} (threshold {floor_words});"
+             f" {sender} for all {tokens} {price}")
+    cheaper = "/clear to save" if claude else "start a new session to save"
     if session_id:
-        cheaper += f" (reopen this one later: claude --resume {session_id})" if claude else f" (this session: {session_id})"
+        cheaper += f" (resume later: claude --resume {session_id})" if claude else f" (session {session_id})"
     if blocking and compacting:
-        head = f"autorun cost saver held /compact: {facts}. Run /compact again to pay once, or {cheaper}."
+        head = f"autorun cost saver held /compact: {facts}. Run /compact again to proceed, or {cheaper}."
         sections = [
             # Not `/ar:cache ok`: on Claude Code that is a model request at
             # the same price, and it would not run the compaction.
@@ -1107,14 +1107,14 @@ def _render_expired(
             ("Warn without holding:", ["/ar:cache warn"], ""),
         ]
     elif blocking:
-        head = f"autorun cost saver held this prompt: {facts}. Send the same text again to pay once, or {cheaper}."
+        head = f"autorun cost saver held this prompt: {facts}. Send again to proceed, or {cheaper}."
         sections = [
             ("Also proceeds once:", ["/ar:cache ok"], ""),
             *sections,
             ("Warn without holding:", ["/ar:cache warn"], ""),
         ]
     else:
-        head = f"autorun cost notice (prompt sent): {facts}. To save next time, {cheaper}."
+        head = f"autorun cost notice, prompt sent: {facts}. Next time, {cheaper}."
         if offer_hold:
             sections.insert(0, ("Hold prompts in this session:", ["/ar:cache on"], ""))
         if guessed:

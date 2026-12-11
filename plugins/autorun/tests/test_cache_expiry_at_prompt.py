@@ -69,7 +69,7 @@ UNREADABLE_BYTES = (
 )
 
 EXPIRED_NOTICE = "cache expired"  # section 5.4.2 item 4: "this session's prompt cache expired ..."
-RESEND_LINE = "Send the same text again"
+RESEND_LINE = "Send again to proceed"
 TOOL_TIME_HINTS = ("Tripped axes", "/ar:cache ok 3", "/ar:cache set ratio", "/ar:cache set read", "/ar:cache set age")
 
 
@@ -283,8 +283,8 @@ def test_the_first_line_of_a_hold_says_what_why_the_cost_and_both_ways_out(clock
     session = armed(EXPIRED_1H)
     held = session.prompt("Continue with the refactor.")
     first = (held.get("reason") or held.get("systemMessage") or "").splitlines()[0]
-    for fact in ("cost saver held this prompt", "-token conversation", "1 h prompt cache expired",
-                 "threshold: 200k+ tokens", "Send the same text again", "/clear",
+    for fact in ("cost saver held this prompt", "-token context", "1 h cache expired",
+                 "threshold 200k", "Send again to proceed", "/clear",
                  f"claude --resume {session.id}"):
         assert fact in first, f"{fact!r} is not on the first line: {first!r}"
 
@@ -1504,7 +1504,7 @@ results.input = await input(text, "interactive");
 results.started = await start(text);
 ''', frame_count=1)
     assert printed["results"]["input"] == {"action": "continue"}, printed
-    assert "cost notice (prompt sent)" in json.dumps(printed["results"]["started"]), printed
+    assert "cost notice, prompt sent" in json.dumps(printed["results"]["started"]), printed
 
     tui, _frames = _drive_pi_prompts(tmp_path / "tui", "pi", "tui", '''
 results.held = await input(text, "interactive");

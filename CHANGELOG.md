@@ -31,15 +31,16 @@ threshold rises to 200,000 tokens.
 
 ### Changed
 
-1. The `/ar:cache` hold and notice now put every fact on their first line,
-   the line Claude Code prints right after "blocked by hook:": the context
-   size, the cache lifetime and how long ago it expired, the hold threshold,
-   how to proceed (send the same text again), how to save (`/clear`), and the
-   command that reopens the held session (`claude --resume <id>`; other
-   harnesses show the session id). Durations drop a trailing "0 m" ("1 h").
-   The cost is named per backend: "at the higher cache-write price" when the
-   response wrote cache tokens (Anthropic), otherwise "without the cache
-   discount" (OpenAI-backed harnesses record no cache writes).
+1. The `/ar:cache` hold and notice now fit every fact on the line Claude
+   Code prints right after "blocked by hook:", for example: `autorun cost
+   saver held this prompt: 257k-token context, 1 h cache expired 4 h 48 m
+   ago (threshold 200k); resending pays for all 257k at cache-write price.
+   Send again to proceed, or /clear to save (resume later: claude --resume
+   <id>).` Before, that line read only "ar:cache held this prompt. The prompt
+   cache expired 4 h 48 m ago, so sending it" and gave no threshold, cache
+   lifetime or session id. Other harnesses show "start a new session to
+   save (session <id>)". The cost reads "uncached" when the response wrote
+   no cache tokens (OpenAI-backed harnesses record none).
 2. A Pi or Prime Agent record answered by an OpenAI backend (`message.api`
    contains "openai") now assumes a 1-hour cache lifetime instead of 5
    minutes (CONFIG `cache_guard_openai_assumed_lifetime_seconds`). On the
