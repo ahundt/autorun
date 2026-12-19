@@ -9,7 +9,7 @@ marketplace itself carries a separate `version` field.
 
 ## [Unreleased]
 
-## [1.0.0rc6] - 2026-12-10
+## [1.0.0rc6] - 2026-12-19
 
 1.0.0rc6 makes autorun's prompt-cache cost saver (`/ar:cache`) work in every
 harness autorun can read: it now holds a prompt that would re-send an expired
