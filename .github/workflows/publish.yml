@@ -23,7 +23,9 @@
 # Two ways to run:
 #   1. workflow_dispatch -> builds and publishes to TestPyPI only. Use this to
 #      prove the setup works without creating anything permanent on PyPI.
-#   2. push of a v* tag  -> full CI, then TestPyPI, then PyPI.
+#   2. push of a v* tag  -> full CI, then TestPyPI, then PyPI (after the
+#      `pypi` approval), then the GitHub release page from
+#      docs/releases/<version>.md, which the build job checked first.
 #
 # Actions are pinned to full commit SHAs; test_documentation_consistency.py
 # ::test_ci_actions_are_pinned_to_full_commits fails the build otherwise.
@@ -84,6 +86,25 @@ jobs:
             exit 1
           fi
           echo "autorun $declared matches tag v$tag_version"
+
+      - name: Verify the release notes for this tag
+        # The github-release job publishes docs/releases/<version>.md as the
+        # release body. Checking it here, before TestPyPI and PyPI, makes a
+        # missing or stale notes file stop the release while nothing is
+        # permanent, instead of failing after PyPI already holds the version.
+        if: github.event_name == 'push'
+        run: |
+          uv run --no-project python scripts/release_notes.py --check
+          mkdir -p release-notes
+          cp "docs/releases/${GITHUB_REF_NAME#v}.md" release-notes/
+
+      - name: Upload the release notes
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-notes
+          path: release-notes/
+          if-no-files-found: error
 
       - name: Build sdist and wheel
         # This wrapper derives SOURCE_DATE_EPOCH from the commit and normalizes
@@ -274,3 +295,48 @@ jobs:
           path: dist/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+
+  github-release:
+    needs: publish-pypi
+    # The release page is part of the tag run, not a separate manual step:
+    # installer/entrypoint.py:_latest_version lists GitHub releases, not tags,
+    # so a tag without a page is invisible to `autorun --update`. 1.0.0rc5 was
+    # on PyPI for 13 days with no page. Approving `pypi` is the human release
+    # decision; this job then publishes the notes the build job verified.
+    if: >-
+      ${{ !cancelled()
+      && needs['publish-pypi'].result == 'success'
+      && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the verified release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes
+          path: notes/
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # The updater's rule (installer/entrypoint.py:_latest_version): a
+        # version with a letter in it is a prerelease, one of digits and dots
+        # is stable and becomes Latest. An existing page (made by hand, or by
+        # an earlier attempt of this job) is kept, and only its flags are
+        # checked. No checkout, so gh needs --repo.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          case "$version" in
+            *[A-Za-z]*) kind=--prerelease; expect_prerelease=true ;;
+            *)          kind=--latest;     expect_prerelease=false ;;
+          esac
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release page; leaving its text alone"
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag "$kind" --title "autorun $GITHUB_REF_NAME" \
+              --notes-file "notes/${version}.md"
+          fi
+          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = "$expect_prerelease"
+          test "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false

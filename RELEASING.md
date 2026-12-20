@@ -24,7 +24,7 @@ committing to it, the commands suit inspection and repetition.
 | [Rehearsal](#rehearse-on-testpypi-before-any-tag) | `gh workflow run publish.yml` uploads to TestPyPI only, proving OIDC before the tag. |
 | [Stage 4](#stage-4-tag-and-push--releaser-public-write) | Create and push the annotated tag. **RELEASER** |
 | [Stage 5](#stage-5-verify-the-tag-then-approve-the-tag-run--releaser-public-write) | Confirm the tag names the proven commit, then approve `pypi`. This approval is what publishes to PyPI, and the version becomes permanent. **RELEASER** |
-| [Stage 6](#stage-6-create-the-github-release--releaser-public-write) | Publish the GitHub release from `docs/releases/<version>.md`, marked prerelease exactly when the version is an RC. **RELEASER** |
+| [Stage 6](#stage-6-check-the-github-release-the-tag-run-created) | The tag run's `github-release` job publishes the GitHub release from `docs/releases/<version>.md` once PyPI succeeds, marked prerelease exactly when the version is an RC. Check it; create it by hand only to repair a run or backfill an old tag. |
 | [Stage 7](#stage-7-verify-the-published-release-from-the-public-install-path) | Install from the public index and confirm the version answers. |
 
 If a step fails after a public write, go to the [recovery table](#recovery-table)
@@ -580,7 +580,11 @@ test "$(git ls-remote origin "refs/tags/$release_tag^{}" | cut -f1)" = "$release
 The tag push starts `publish.yml`, which runs CI, uploads to TestPyPI, installs
 the wheel back from TestPyPI, and then waits on the `pypi` environment's
 required reviewer. Approving is the irreversible half of the release: PyPI
-versions are immutable, so inspect the run first.
+versions are immutable, so inspect the run first. Approving also releases the
+`github-release` job, which publishes the GitHub release page after PyPI
+succeeds (Stage 6). The build job already failed the run if
+`docs/releases/<version>.md` was missing or stale, so read that file before
+approving: it becomes the public release text.
 
 Browser: <https://github.com/ahundt/autorun/actions/workflows/publish.yml>, open
 the tag run. The run page carries a banner reading **"<owner> requested your
@@ -663,7 +667,32 @@ test -n "${release_sha:-}" && test -n "${release_version:-}" \
   || echo "STOP: not approved. \$release_sha or \$release_version is empty, the tag is missing or the tag or the run is at another commit, or the request failed."
 ```
 
-### Stage 6: Create the GitHub release — **RELEASER public write**
+### Stage 6: Check the GitHub release the tag run created
+
+The tag run's `github-release` job creates the page once `publish-pypi`
+succeeds, so no separate step can be forgotten. 1.0.0rc5 shows why it is in the
+workflow: it reached PyPI on 2026-12-06 and had no release page until
+2026-12-19, because this stage used to be a manual command. The job publishes
+`docs/releases/<version>.md` from the tagged commit, which the build job checked
+with `scripts/release_notes.py --check` before anything was published, and it
+sets the prerelease flag by the rule below. If a page for the tag already
+exists, the job leaves its text alone and only checks its flags.
+
+Check the result:
+
+```bash
+release_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' plugins/autorun/pyproject.toml)
+gh release view "v$release_version" --json tagName,isDraft,isPrerelease,url
+```
+
+The release text can be corrected in place later, for example with
+`gh release edit "v$release_version" --notes-file docs/releases/$release_version.md`;
+the PyPI upload cannot.
+
+Create a page by hand only to repair a tag run whose `github-release` job
+failed (rerun just that job first: `gh run rerun <run-id> --job <job-id>`), or
+to backfill a tag pushed before this job existed. The rest of this section is
+that manual route. **RELEASER public write.**
 
 Every pushed `v*` tag gets a release page, release candidates included.
 `installer/entrypoint.py:_latest_version` enumerates
@@ -831,7 +860,7 @@ release step.
 | State | Recovery |
 |---|---|
 | Before the tag is pushed | Delete/recreate the local tag after the fix and repeat every exact-SHA gate. |
-| Remote tag exists, GitHub release absent, tag content correct | Finish Stage 6 for that tag, however late. Every pushed `v*` tag gets its release page, release candidates included. |
+| Remote tag exists, GitHub release absent, tag content correct | If the tag run's `github-release` job failed, rerun that job; for a tag pushed before the job existed, take Stage 6's manual route, however late. Every pushed `v*` tag gets its release page, release candidates included. |
 | Remote tag exists but the code under it is wrong | Do not move or delete the remote tag. Publish its release page anyway so the tag is not a silent artifact, then fix on `main` and issue the next RC version. |
 | GitHub release exists and is correct | Treat a retry as success; verify its tag, commit, draft flag, and that its prerelease flag matches the version (Stage 6). |
 | GitHub release exists but content or artifacts are wrong | Do not replace immutable code under the tag. Correct prose in place only when code is unchanged; otherwise issue the next version. |
