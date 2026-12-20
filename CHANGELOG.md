@@ -11,17 +11,14 @@ marketplace itself carries a separate `version` field.
 
 ## [1.0.0rc6] - 2026-12-19
 
-`/ar:cache` checks each prompt for an expired prompt cache: after the cache
-expires, the next prompt re-sends the whole conversation as new input, which
-costs far more than a cached read. autorun then holds the prompt (stops it
-before it is sent; send it again to proceed) or warns (sends it and prints a
-notice). 1.0.0rc6 adds holds in T3 Code's Claude sessions and in the Pi terminal
-UI, and adds warnings in Codex (which can hold if you opt in), Gemini CLI,
-Antigravity and OpenCode. The hold's first line now states the cost and the next
-step, and the default threshold rises from 100,000 to 200,000 tokens of context.
-Commands are typed in the agent's prompt. Below they use the spelling of Claude
-Code, Gemini CLI, Qwen Code and Antigravity; Codex and OpenCode drop the slash
-(`ar:cache`), and Pi and Prime Agent use a space (`/ar cache`).
+1.0.0rc6 changes `/ar:cache`, the check that catches a prompt sent after the
+prompt cache expired. Such a prompt re-sends the whole conversation as new
+input, which costs far more than a cached read, so autorun holds it (stops it
+until you send it again) or warns (sends it and prints a notice). The default
+minimum conversation size rises from 100,000 to 200,000 tokens. The hold's first
+line now shows the cost and the next step. T3 Code's Claude sessions and Pi's
+terminal UI can now hold instead of only warning. Codex, Gemini CLI, Antigravity
+and OpenCode are checked for the first time, and warn.
 
 ### Upgrading from 1.0.0rc5
 
@@ -29,65 +26,47 @@ Code, Gemini CLI, Qwen Code and Antigravity; Codex and OpenCode drop the slash
    or resume a session: a running session keeps the hooks it loaded when it
    started. Config files, task state and `/ar:` commands carry over.
 2. A conversation of 100,000 to 199,999 tokens no longer gets a hold or a
-   warning by default. To keep the 1.0.0rc5 threshold in every session, run
+   warning by default. To keep the 1.0.0rc5 minimum in every session, run
    `/ar:cache global set expired-min-tokens 100k` once in any session. Without
    `global`, the command changes only the session it runs in. To set it in a
    file instead, add `"cache_guard_expired_min_tokens": 100000` to
    `~/.autorun/autorun.config.json` and run `autorun --restart-daemon`.
+3. T3 Code's Claude sessions and Pi's terminal UI can now hold a prompt where
+   1.0.0rc5 only warned (Changed items 3 and 6). To send a held prompt, send it
+   again; in Pi, press Enter, because the text is back in the editor. To get
+   warnings instead of holds, run `/ar:cache warn` (`/ar cache warn` in Pi) for
+   one session, or `/ar:cache global warn` (`/ar cache global warn`) for every
+   session without its own setting.
+
+### Highlights
+
+What `/ar:cache` does in each coding CLI. Type the command in the agent's
+prompt, spelled as in the last column. Full rules: [cache.md, Where it
+applies](https://github.com/ahundt/autorun/blob/main/plugins/autorun/commands/cache.md#where-it-applies).
+
+| Where | 1.0.0rc5 | 1.0.0rc6 | Type |
+| --- | --- | --- | --- |
+| Claude Code terminal and desktop app | holds | holds | `/ar:cache` |
+| T3 Code, Claude sessions | warns | holds (Changed item 3) | `/ar:cache` |
+| Pi, Prime Agent before 0.10.0 | warns | terminal UI holds with a lifetime you set, or after 2 idle hours on OpenAI models; otherwise warns (Changed item 6) | `/ar cache` |
+| Codex | not checked | warns; can hold if you opt in (Changed item 7) | `ar:cache` |
+| Gemini CLI | not checked | warns (Changed item 8) | `/ar:cache` |
+| Qwen Code | warns | warns, context size corrected (Changed item 8) | `/ar:cache` |
+| Antigravity | not checked | warns (Changed item 9) | `/ar:cache` |
+| OpenCode | not checked | warns (Changed item 10) | `ar:cache` |
+| Prime Agent 0.10.0 and later | not checked | not checked: it has no hooks | none |
 
 ### Changed
 
-1. `/ar:cache` now holds prompts in T3 Code's Claude sessions by default, as it
-   does in the Claude Code terminal and desktop app; in rc5 it only warned
-   there. Prompts that T3 Code writes for another agent or a scheduled task
-   begin with `[T3 Code: `, and in Claude and Codex sessions autorun now treats
-   them as written by an agent, not by you: `/ar:cache` never checks them, and
-   they no longer count as your reply to a task that autorun marked as waiting
-   on you. They were 661 of 2,988 T3 Code prompts in the maintainer's Claude
-   Code history.
-2. `/ar:cache` can now hold a prompt you type in Pi's terminal UI, and in Prime
-   Agent builds before 0.10.0, which run Pi; rc5 could only warn there. Pi
-   records no cache lifetime, so a hold needs one: the 1-hour lifetime assumed
-   for OpenAI models (item 9), which holds after 2 idle hours (item 10), or one
-   you set with `/ar cache set age 1h`. Otherwise Pi warns, as before. On a
-   hold, the prompt is not sent, the reason is shown, and the text goes back in
-   the editor so Enter sends it. After a hold, `/ar cache ok` sends the held
-   prompt. Pi's print mode (`pi -p`) only warns unless you opt in with
-   `/ar cache global on`, or by setting
-   `"cache_guard_expired_prompt_action": "block"` in
-   `~/.autorun/autorun.config.json`. Prompts sent over Pi's RPC mode or by
-   another extension, and messages queued during a turn, are not checked. Prime
-   Agent 0.10.0 and later has no hooks, so autorun cannot check it.
-3. `/ar:cache` now warns in Codex, whose session files it could not read before.
-   It assumes a 1-hour cache lifetime, and after Codex compacts a conversation
-   it skips the check until the next response. Codex sessions warn by default,
-   because Codex's hook input does not say whether a person or an agent wrote a
-   prompt, and T3 Code's subagent threads carry no `[T3 Code: ` mark: 542 of the
-   549 Codex sessions on the maintainer's machine were such threads. After you
-   opt in with `ar:cache on` (or `ar:cache global on`), Codex holds once the
-   session has been idle 2 hours (item 10), or past a lifetime you set with
-   `ar:cache set age`.
-4. `/ar:cache` now warns in Gemini CLI. It reads Gemini CLI 0.51 session files
-   and the older single-file `.json` sessions, which it skipped before, and
-   assumes a 30-minute cache lifetime. Gemini CLI and Qwen Code count cached
-   tokens inside the prompt total, and the context size no longer counts them
-   twice. Qwen Code already warned in rc5 and assumes a 5-minute lifetime.
-   Neither can hold a prompt. In the maintainer's Gemini CLI sessions, the next
-   request still read the cache in 46% of 94 requests sent after 10-30 idle
-   minutes and in 15% of 20 sent after 30-60 minutes.
-5. `/ar:cache` now warns in Antigravity (`agy`), using the token counts its
-   transcript records. It assumes the 5-minute default lifetime unless you set
-   one, for example `/ar:cache set age 30m`, and never holds. In the
-   maintainer's Gemini-backed Antigravity sessions, some requests still read the
-   cache after 47 minutes and after 2 hours, and others missed it after 5
-   minutes, so autorun does not assume a longer lifetime.
-6. `/ar:cache` now warns in OpenCode. Before each prompt you type, the plugin
-   reads the newest response's token counts from OpenCode. It assumes a 1-hour
-   lifetime when the provider ID contains `openai` and 5 minutes otherwise,
-   unless you set `/ar:cache set age`. It never holds: in OpenCode 1.18.31, a
-   prompt the plugin stops gets "Unexpected server error" (HTTP 500) and the
-   reason is not shown.
-7. The hold's first line, which Claude Code prints right after "blocked by
+1. The default minimum conversation size rises from 100,000 to 200,000 tokens;
+   smaller conversations get neither a hold nor a warning. Over 8 weeks of the
+   maintainer's Claude Code sessions, 200k would have held 11.5 expired-cache
+   prompts a week instead of 19.8, 42% fewer. Expired-cache prompts of 20,000
+   tokens and up that now go out without a hold cost 0.39% of the maintainer's
+   weekly Claude Code usage at API rates, up from 0.03%. The "Check only larger
+   contexts" line of a hold or warning suggests twice the current minimum, and
+   at least 200k: 400k at the new default.
+2. The hold's first line, which Claude Code prints right after "blocked by
    hook:", now carries the numbers and the next step:
 
    ```text
@@ -96,33 +75,81 @@ Code, Gemini CLI, Qwen Code and Antigravity; Codex and OpenCode drop the slash
 
    In 1.0.0rc5 that line read "ar:cache held this prompt. The prompt cache
    expired 4 h 48 m ago, so sending it", and the rest followed on later lines. A
-   held `/compact` says "Run /compact again to proceed". Outside Claude Code the
-   line ends "start a new session to save (session <id>)". A warning starts
-   "autorun cost notice, prompt sent:". The cost reads "uncached" when the last
-   response recorded no cache writes. The line does not show the model's context
-   window size, because Claude Code's hook input and transcript do not record
-   it.
-8. The default threshold rises from 100,000 to 200,000 tokens; smaller
-   conversations get neither a hold nor a warning. Over 8 weeks of the
-   maintainer's Claude Code sessions, 200k would have held 11.5 expired-cache
-   prompts a week instead of 19.8 (42% fewer holds). The extra cost of the
-   expired-cache prompts of 20,000 tokens and up that go out without a hold
-   rises from 0.03% to 0.39% of the maintainer's weekly Claude Code usage,
-   priced at API rates. The hold's "Check only larger contexts" line suggests
-   twice the current threshold, 400k at the new default.
-9. In Pi and Pi-based Prime Agent, a response from an OpenAI model (its recorded
-   API, or else its provider, contains `openai`) now assumes a 1-hour cache
-   lifetime instead of 5 minutes. In the maintainer's OpenAI-backed Pi sessions,
-   102 of 111 requests (92%) sent after 30-40 idle minutes still read the cache,
-   so the 5-minute guess warned while the cache was usually still live. OpenAI's
-   prompt-caching guide gives GPT-5.6 and later a 30-minute minimum.
-10. In Codex and in Pi and Prime Agent before 0.10.0, a prompt checked against
-    an assumed lifetime (items 3 and 9) is held only once the idle time reaches
-    twice that lifetime, so 2 hours for a 1-hour guess. Set
-    `cache_guard_assumed_hold_factor` in `~/.autorun/autorun.config.json` to
-    change the factor (default 2.0; 0 never holds on an assumed lifetime). The
-    5-minute default never holds. In OpenAI-backed Pi sessions idle 2-4 hours, 2
-    of 31 next requests still read the cache.
+   held `/compact` says "Run /compact again to proceed". Outside Claude Code,
+   the line ends "start a new session to save (session <id>)". A warning starts
+   "autorun cost notice, prompt sent:". When the last response recorded no cache
+   writes, "uncached" replaces "at cache-write price". The line does not show
+   the model's context window size, because Claude Code's hook input and
+   transcript do not record it.
+3. `/ar:cache` now holds prompts in T3 Code's Claude sessions by default, as it
+   does in the Claude Code terminal and desktop app; 1.0.0rc5 only warned there.
+   T3 Code starts a prompt it writes for another agent or a scheduled task with
+   `[T3 Code: `. In Claude and Codex sessions autorun now treats such a prompt
+   as written by an agent, not by you. `/ar:cache` never checks it, and it no
+   longer counts as your reply to a task that autorun marked as waiting on you.
+   Such prompts were 661 of the 2,988 T3 Code prompts in the maintainer's Claude
+   Code history.
+4. In Pi and Pi-based Prime Agent, a response from an OpenAI model now gets an
+   assumed 1-hour cache lifetime instead of 5 minutes; OpenCode, checked for the
+   first time (Changed item 10), uses the same rule. A Pi response counts as
+   OpenAI's when its recorded API, or else its provider, contains `openai`; an
+   OpenCode response, when its provider ID does. In the maintainer's
+   OpenAI-backed Pi sessions, 102 of 111 requests (92%) sent after 30-40 idle
+   minutes still read the cache, so the 5-minute guess warned while the cache
+   was usually still live. OpenAI's prompt-caching guide gives GPT-5.6 and later
+   a 30-minute minimum.
+5. In Codex and in Pi and Prime Agent before 0.10.0, a prompt checked against an
+   assumed lifetime (the OpenAI 1 hour of Changed item 4, or Codex's, Changed
+   item 7) is held only once the idle time reaches twice that lifetime: 2 hours
+   for a 1-hour guess. To change the factor, set
+   `cache_guard_assumed_hold_factor` in `~/.autorun/autorun.config.json`
+   (default 2.0; 0 never holds on an assumed lifetime) and run
+   `autorun --restart-daemon`. The 5-minute default lifetime never holds. In
+   OpenAI-backed Pi sessions idle 2-4 hours, 2 of 31 next requests still read
+   the cache.
+6. `/ar:cache` can now hold a prompt you type in Pi's terminal UI, and in Prime
+   Agent before 0.10.0, which runs Pi; 1.0.0rc5 could only warn there. Pi
+   records no cache lifetime, so a hold needs one: one you set, for example with
+   `/ar cache set age 1h`, or the OpenAI 1 hour (Changed item 4), which holds
+   after 2 idle hours (Changed item 5). Otherwise Pi warns, as before. On a
+   hold, autorun does not send the prompt, shows the reason, and puts the text
+   back in the editor, so Enter sends it. `/ar cache ok` also sends it. Pi's
+   print mode (`pi -p`) warns unless you opt in with `/ar cache global on` or by
+   setting `"cache_guard_expired_prompt_action": "block"` in
+   `~/.autorun/autorun.config.json`, and even then holds only under the same
+   lifetime rule. Prompts sent over Pi's RPC mode or by another extension, and
+   messages queued during a turn, are not checked. Prime Agent 0.10.0 and later
+   has no hooks, so autorun cannot check it.
+7. `/ar:cache` now warns in Codex, whose session files it could not read before.
+   It assumes a 1-hour cache lifetime. After Codex compacts a conversation, it
+   skips the check until the next response. Codex sessions warn by default,
+   because Codex's hook input does not say whether a person or an agent wrote a
+   prompt. T3 Code's subagent threads carry no `[T3 Code: ` mark, and 542 of the
+   549 Codex sessions on the maintainer's machine were such threads. After you
+   opt in with `ar:cache on` (or `ar:cache global on`), Codex holds once the
+   session has been idle 2 hours (Changed item 5), or past a lifetime you set,
+   for example with `ar:cache set age 30m`. With `ar:cache global on`, prompts
+   in T3 Code's Codex subagent threads are held too.
+8. `/ar:cache` now warns in Gemini CLI. It reads Gemini CLI 0.51 session files
+   and the older single-file `.json` sessions, which it skipped before, and
+   assumes a 30-minute cache lifetime. In the maintainer's Gemini CLI sessions,
+   the next request still read the cache in 46% of 94 requests sent after 10-30
+   idle minutes and in 15% of 20 sent after 30-60 minutes. Gemini CLI and Qwen
+   Code count cached tokens inside the prompt total, and autorun no longer
+   counts them twice when it sizes the conversation. Qwen Code already warned in
+   1.0.0rc5 and assumes a 5-minute lifetime. Neither can hold a prompt.
+9. `/ar:cache` now warns in Antigravity (`agy`), using the token counts its
+   transcript records. It assumes the 5-minute default lifetime unless you set
+   one, for example with `/ar:cache set age 30m`, and never holds. In the
+   maintainer's Gemini-backed Antigravity sessions, some requests still read the
+   cache after 47 minutes and after 2 hours, and others missed it after 5
+   minutes, so autorun does not assume a longer lifetime.
+10. `/ar:cache` now warns in OpenCode. Before each prompt you type, the plugin
+    reads the newest response's token counts from OpenCode. It assumes a 1-hour
+    lifetime when the provider ID contains `openai` and 5 minutes otherwise,
+    unless you set one with `ar:cache set age`. It never holds: in OpenCode
+    1.18.31, a prompt the plugin stops gets "Unexpected server error" (HTTP 500)
+    and the reason is not shown.
 11. `/ar:cache status` now says "tool-time thresholds disabled" where it said
     "disabled", which read as if the prompt-time hold were off. Tool-time
     thresholds are the optional checks made before tool calls.
@@ -130,23 +157,25 @@ Code, Gemini CLI, Qwen Code and Antigravity; Codex and OpenCode drop the slash
 ### For contributors
 
 1. The Pi and Prime Agent extension checks a typed prompt in Pi's `input` event.
-   rc5 checked in `before_agent_start`, which cannot cancel a prompt.
+   1.0.0rc5 checked in `before_agent_start`, which cannot cancel a prompt.
 2. The Codex reader takes the newest usable `token_count` event in the rollout
    file and stops at a `compacted` item. It read token counts from 547 of the
    maintainer's 549 rollouts; the other 2 end in a compaction with no later
    response.
 3. The Gemini CLI reader handles
    `~/.gemini/tmp/<project>/chats/session-*.jsonl`, including messages inside
-   `{"$set": {"messages": [...]}}` lines. Its assumed lifetime is
-   `cache_guard_gemini_assumed_lifetime_seconds` (1800).
+   `{"$set": {"messages": [...]}}` lines.
 4. The Antigravity reader opens the `transcript.jsonl` named by the hook's
-   `transcriptPath` and sums `input_tokens` and `cache_read_tokens` from
-   `PLANNER_RESPONSE` rows.
+   `transcriptPath`, takes the newest `PLANNER_RESPONSE` row with
+   `input_tokens`, and adds its `cache_read_tokens`.
 5. The OpenCode plugin reads `client.session.messages` (newest 4 messages) and
    forwards the newest assistant record with token usage.
-6. The OpenAI assumed lifetime is `cache_guard_openai_assumed_lifetime_seconds`
-   (3600). Codex records always get it; Pi records get it when `message.api`,
-   else `message.provider`, contains `openai` (case-insensitive).
+6. Assumed lifetimes are `~/.autorun/autorun.config.json` keys:
+   `cache_guard_openai_assumed_lifetime_seconds` (3600) and
+   `cache_guard_gemini_assumed_lifetime_seconds` (1800). Codex records always
+   get the OpenAI value. Pi, Prime Agent and OpenCode records get it when
+   `message.api`, else `message.provider` (OpenCode's `providerID`), contains
+   `openai`, ignoring case.
 
 ## [1.0.0rc5] - 2026-12-06
 
@@ -157,39 +186,41 @@ fixes the Claude desktop app's task list, hooks run through the `autorun`
 command in that app, stale Codex skill copies, autorun's own state writes on a
 full disk, and one hook failure under load on Linux. Three behaviors change:
 `/ar:cache` now holds an expired-cache prompt by default in the Claude Code
-terminal and the Claude desktop app (Changed items 1-5); `/ar:ok` takes several
-quoted patterns in one command; and Pi agents started by pi-subagents 0.68.0 or
-newer now get autorun's tool checks.
+terminal and the Claude desktop app; `/ar:ok` takes several quoted patterns in
+one command; and Pi agents started by pi-subagents 0.68.0 or newer now get
+autorun's tool checks (Fixed item 8). Read Upgrading item 1 before you upgrade
+if you keep your own files in a folder autorun installed.
 
 ### Upgrading from 1.0.0rc4
 
 1. If you keep your own files in a skill or extension folder that autorun
    installed, do not run 1.0.0rc4's `autorun --uninstall` before you upgrade:
    that version deletes them with the folder (Fixed item 6). The install
-   commands replace 1.0.0rc4 in place. Copy the files that Fixed item 6 lists as
-   not covered by its backup to another place before you upgrade.
+   commands replace 1.0.0rc4 in place, and 1.0.0rc5 copies such a folder to
+   `~/.autorun/installer/backups/` before it removes or replaces it. That copy
+   does not cover every case: copy a file elsewhere first if it has an ordinary
+   name such as `notes.md` in a folder without an autorun marker, has the name
+   of a harness's own record (`qwen-extension.json`,
+   `.gemini-extension-install.json`), or sits in a `.venv` folder inside a
+   Claude plugin cache version.
 2. Quit and relaunch each coding CLI or app autorun is installed in, then start
    or resume a session: a running session keeps the hooks it loaded when it
-   started. If you used the Claude Code marketplace route, first run
-   `claude plugin install autorun-skills@autorun` as well, because the
-   marketplace update command updates `ar` only.
-3. Nothing else is required: config files, task state and `/ar:` commands carry
-   over.
-4. The install may warn that it kept skill copies in `~/.agents/skills` that
-   match no version it wrote. It now replaces the copies it can prove are its
-   own (Fixed item 3).
-5. A file you added to a folder autorun installed, under a name its ownership
-   check skips such as `SKILL.md.bak`, is copied to
-   `~/.autorun/installer/backups/` before that folder is removed or replaced
-   (Fixed item 6).
-6. autorun now keeps an 8 MiB file, `~/.autorun/disk.reserve`, while the disk
-   has room (Fixed item 4). To turn it off, put `{"disk_reserve_bytes": 0}` in
-   `~/.autorun/autorun.config.json` and delete the file; the setting stops
-   autorun creating it but does not remove one that exists.
-7. In the Claude Code terminal and the Claude desktop app, a prompt sent after
+   started. Config files, task state and `/ar:` commands carry over. If you used
+   the Claude Code marketplace route and never installed
+   `autorun-skills@autorun` (added in 1.0.0rc4), run
+   `claude plugin install autorun-skills@autorun`; the marketplace update
+   command updates `ar` only.
+3. In the Claude Code terminal and the Claude desktop app, a prompt sent after
    the prompt cache expired, on a context of 100,000 tokens or more, is held
    once when the cache lifetime is known. Send the same text again to proceed,
-   or run `/ar:cache warn` to get the 1.0.0rc4 warning back (Changed item 1).
+   or run `/ar:cache warn` (one session) or `/ar:cache global warn` (every
+   session without its own setting) to get the 1.0.0rc4 warning back (Changed
+   item 1).
+4. autorun now keeps an 8 MiB file, `~/.autorun/disk.reserve`, while the disk
+   has room (Fixed item 4). To turn it off, put `{"disk_reserve_bytes": 0}` in
+   `~/.autorun/autorun.config.json`, run `autorun --restart-daemon`, then delete
+   the file; the setting stops autorun creating it but does not remove one that
+   exists.
 
 ### Changed
 
@@ -261,14 +292,12 @@ newer now get autorun's tool checks.
    lists earlier tasks when the session starts. A desktop session that never
    calls the plan list keeps the Task tools and those three checks, as do
    terminal and SDK sessions.
-2. Hooks run as the console command `autorun --cli <harness>` now forward the
-   same harness variables as `hooks/hook_entry.py`. The Claude desktop app loads
-   the plugin's own `hooks/hooks.json`, which uses that command, and it
-   forwarded none of them. So the daemon never saw
-   `CLAUDE_CODE_ENABLE_TODO_TOOLS`, and every such session reported "autorun is
-   not enforcing task tracking yet". Both paths now forward the same four
-   variables: `platforms.forwarded_harness_env_names()` is the list, and a test
-   fails if the copy in `hooks/hook_entry.py` differs.
+2. Claude desktop app sessions on a packaged install (PyPI or `uv tool install`)
+   reported "autorun is not enforcing task tracking yet". The packaged plugin's
+   `hooks/hooks.json` runs hooks as the console command `autorun --cli claude`,
+   and `autorun --cli <harness>` forwarded none of the harness variables, so the
+   daemon never saw `CLAUDE_CODE_ENABLE_TODO_TOOLS`. It now forwards the same
+   four variables as `hooks/hook_entry.py`.
 3. Codex now gets this release's skills when an earlier autorun left copies in
    `~/.agents/skills` that lost their `.autorun-owned` marker, for example
    because that directory is kept in git and the marker was ignored. Those
@@ -352,8 +381,8 @@ newer now get autorun's tool checks.
    or extension folder, under a name the install reads, makes the install wait
    forever on it; stop that install, remove the pipe and run it again. And apart
    from a forced refresh of a Claude plugin cache, the install output does not
-   name the backup it made, so look in that directory after an upgrade or
-   uninstall if you kept files in an autorun folder.
+   name the backup it made, so look in `~/.autorun/installer/backups/` after an
+   upgrade or uninstall if you kept files in an autorun folder.
 7. Starting a session cost more CPU the more sessions the daemon had cached.
    Each state write scanned every cached key of every session, and each
    `get_session_manager()` call resolved the state directory path again, about
@@ -383,8 +412,8 @@ newer now get autorun's tool checks.
     `autorun` command, or the other way round. Nothing was wrong with the files;
     the two routes install different layouts. Such a cache is now checked
     against the file hashes autorun recorded when it wrote it. An edited or
-    deleted file still fails, and an intact cache is a warning that names the
-    route that wrote it.
+    deleted file still fails, and an intact cache now gets a warning that names
+    the route that wrote it.
 
 ### For contributors
 
@@ -412,13 +441,16 @@ newer now get autorun's tool checks.
    no-loss and no-backup-for-junk rules of Fixed items 3 and 6.
 6. `scripts/release_notes.py` now puts the two `uv tool install` commands first
    in the generated Upgrading section and the Claude Code marketplace route
-   second, labelled "Claude Code only".
+   second, labeled "Claude Code only".
 7. `installer/claude.py:from_checkout` tells the two Claude cache layouts apart
    by payload files under `src/`, which the built package never has
    (`build_support.BUNDLED_PLUGIN_EXCLUDES`), ignoring the bytecode a packaged
    refresh leaves there. `test_install_status.py` covers Fixed item 10 for both
    plugin shapes, both directions, an edited file, a cache with no receipt, and
    leftover bytecode.
+8. `platforms.forwarded_harness_env_names()` lists the variables both hook paths
+   forward (Fixed item 2), and a test fails if the copy in `hooks/hook_entry.py`
+   differs.
 
 ## [1.0.0rc4] - 2026-11-15
 
