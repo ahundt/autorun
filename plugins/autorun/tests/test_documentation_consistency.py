@@ -1588,6 +1588,47 @@ def test_publishing_jobs_state_their_own_precondition():
     )
 
 
+def test_the_tag_run_creates_the_github_release_from_notes_checked_before_publishing():
+    """The GitHub release page is a job in the tag run, not a manual step.
+
+    `installer/entrypoint.py:_latest_version` lists GitHub releases, not tags,
+    so a tag without a page is invisible to `autorun --update`. While the page
+    was a manual RELEASING.md stage, 1.0.0rc5 sat on PyPI for 13 days without
+    one. Stated as the violations this excludes: a tag run that can finish
+    PyPI without a job creating the page; a page job reachable from the
+    TestPyPI rehearsal or after a failed PyPI publish; and a notes file that
+    is first read after PyPI already holds the version.
+    """
+    import yaml
+
+    jobs = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    )["jobs"]
+
+    build_steps = jobs["build"]["steps"]
+    names = [str(step.get("run", "")) + str(step.get("uses", "")) for step in build_steps]
+    notes_check = next(i for i, text in enumerate(names) if "release_notes.py --check" in text)
+    build_artifacts = next(i for i, text in enumerate(names) if "build_release_artifacts.py" in text)
+    assert notes_check < build_artifacts, "check the notes before building anything"
+    assert any(
+        "upload-artifact" in str(step.get("uses", "")) and step.get("with", {}).get("name") == "release-notes"
+        for step in build_steps
+    ), "the build job must hand the checked notes to the release job"
+
+    release = jobs["github-release"]
+    assert release["needs"] in ("publish-pypi", ["publish-pypi"])
+    condition = str(release["if"])
+    assert "needs['publish-pypi'].result == 'success'" in condition
+    assert "github.event_name == 'push'" in condition
+    assert release["permissions"] == {"contents": "write"}
+    script = "\n".join(str(step.get("run", "")) for step in release["steps"])
+    assert "gh release create" in script and "--verify-tag" in script
+    assert "--notes-file" in script and "--generate-notes" not in script
+    # The updater's prerelease rule: a letter in the version means prerelease.
+    assert "*[A-Za-z]*) kind=--prerelease" in script
+    assert "isPrerelease" in script and "isDraft" in script
+
+
 def test_the_testpypi_rehearsal_installs_the_wheel_it_uploaded():
     """The rehearsal must install the exact wheel bytes that it uploaded.
 
