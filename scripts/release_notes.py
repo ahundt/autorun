@@ -166,8 +166,8 @@ def upgrade_commands(version: str) -> str:
     loads, which the package upgrade alone leaves at the old version.
     """
     pin = (
-        f" Keep the version pin (`=={version}`): once a stable release exists, "
-        "`uv` installs that instead of this candidate."
+        f" Keep the version pin (`=={version}`) to get this candidate: without it, "
+        "`uv` installs the newest stable release once one exists."
         if is_prerelease(version)
         else ""
     )
@@ -191,10 +191,11 @@ def upgrade_commands(version: str) -> str:
     ).replace("\0", " ")
     marketplace_text = (
         "Claude Code only: if you installed through its marketplace and not with "
-        "`uv`, run this instead of the commands above. The first half fetches the "
-        "new release into Claude's copy of the marketplace. That route does not run "
-        "`autorun --install`, so any setting this section says the install changes "
-        "is yours to add, and the steps below that run `autorun` need the `uv` install."
+        "`uv`, run this instead of the commands above. It updates `ar` to the newest "
+        "version on autorun's main branch, which can be newer than this release. Run "
+        "`claude plugin update autorun-skills@autorun` too if you installed that "
+        "plugin. This route does not run `autorun --install` and does not install the "
+        "`autorun` command."
     )
     marketplace = textwrap.fill(
         re.sub(r"`[^`]+`", keep_code_whole, marketplace_text),
@@ -203,8 +204,8 @@ def upgrade_commands(version: str) -> str:
         break_on_hyphens=False,
     ).replace("\0", " ")
     return (
-        "Run one of these. Use the second if you installed the PDF backends\n"
-        "(`uv tool list --show-extras` lists `pdf`); the first removes them.\n"
+        "Run one of these. Use the second if `uv tool list --show-extras` lists\n"
+        "`autorun-ai` with the `pdf` extra; the first command drops that extra.\n"
         "\n"
         "```bash\n"
         f"uv tool install --force 'autorun-ai=={version}' && autorun --install\n"

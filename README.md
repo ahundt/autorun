@@ -352,7 +352,7 @@ Settings live in `~/.autorun/task-lifecycle.config.json`. [docs/TASK_TRACKING.md
 | `/ar:cache` | hold or warn before a prompt re-writes an expired prompt cache (options below) |
 | `/ar:restart-daemon` | restart the daemon for this install |
 
-`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app, T3 Code and the Pi and Prime Agent terminal UI hold by default; prompts T3 Code marks as sent by another agent or a scheduled task are never held, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints and harnesses, Codex included, warn when cache data is available; `/ar:cache on` makes Codex hold. A guessed lifetime holds only after twice a backend-specific guess (OpenAI-backed records: 2 hours). In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
+`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex) makes them hold. Gemini CLI, Qwen Code, Antigravity and OpenCode only warn. A guessed lifetime holds only after twice a backend-specific guess (OpenAI-backed records: 2 hours). In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
 
 Send the same text again to proceed once, or run `/ar:cache ok`, which sends the held prompt in its own request (on Claude Code a slash command is itself a model request).
 
@@ -660,7 +660,7 @@ Set `overload_policy` in `~/.autorun/autorun.config.json`, or override the setti
 | Claude cache differs from this build | Run `autorun --status`. A plain `autorun --install` changes only hash-proven files; `autorun --install --force` backs up edited or unproven files, prints each backup path, and refreshes the same version directory in place. Uninstall and lock behavior: [Claude cache notes](docs/TROUBLESHOOTING_DETAILS.md#claude-cache-differs-from-this-build). |
 | Anything else | `autorun --install --force` republishes hooks, commands, and skills. If another install holds the Claude cache lock, autorun prints the cache path and waits up to `cache_install_lock_timeout_seconds` (default 600); on timeout, wait for the other install to finish and rerun. Full guide: [TROUBLESHOOTING.md](plugins/autorun/TROUBLESHOOTING.md). |
 
-Three same-version repair limits remain in rc4:
+Three same-version repair limits remain:
 
 1. A file changed after backup verification but before replacement can be replaced without a backup of that last change. Stop programs that write the cache, restore the file if needed, and rerun the install.
 2. A hook can briefly fail to import autorun while a changed build reinstalls the cache `.venv`. Tool gates deny the tool call, and lifecycle events continue with an `[autorun]` import notice. Wait for the install to finish, then retry the tool or start a new session.

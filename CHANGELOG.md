@@ -11,259 +11,282 @@ marketplace itself carries a separate `version` field.
 
 ## [1.0.0rc6] - 2026-12-19
 
-`/ar:cache` stops or flags a prompt that would re-send a whole conversation
-after its prompt cache expired, which bills every token again at the
-cache-write price. 1.0.0rc6 extends it beyond Claude Code. It now holds such
-prompts in T3 Code's Claude sessions and in the Pi and Prime Agent terminal
-UI, and warns in Codex, Gemini CLI, Qwen Code, Antigravity and OpenCode, where
-it said nothing before. The hold's first line now carries the numbers and the
-next step, and the default threshold rises from 100,000 to 200,000 tokens.
+`/ar:cache` checks each prompt for an expired prompt cache: after the cache
+expires, the next prompt re-sends the whole conversation as new input, which
+costs far more than a cached read. autorun then holds the prompt (stops it
+before it is sent; send it again to proceed) or warns (sends it and prints a
+notice). 1.0.0rc6 adds holds in T3 Code's Claude sessions and in the Pi terminal
+UI, and adds warnings in Codex (which can hold if you opt in), Gemini CLI,
+Antigravity and OpenCode. The hold's first line now states the cost and the next
+step, and the default threshold rises from 100,000 to 200,000 tokens of context.
+Commands are typed in the agent's prompt. Below they use the spelling of Claude
+Code, Gemini CLI, Qwen Code and Antigravity; Codex and OpenCode drop the slash
+(`ar:cache`), and Pi and Prime Agent use a space (`/ar cache`).
 
 ### Upgrading from 1.0.0rc5
 
-1. Quit and relaunch each installed coding CLI or app and start a new
-   session, because a session reads its hooks only when it starts. Config
-   files, task state and `/ar:` commands carry over.
-2. A prompt on a conversation of 100,000 to 199,999 tokens is no longer held
-   by default. To keep the 1.0.0rc5 threshold everywhere, put
-   `{"cache_guard_expired_min_tokens": 100000}` in
-   `~/.autorun/autorun.config.json`, or run
-   `/ar:cache set expired-min-tokens 100k` in one session.
+1. Quit and relaunch each coding CLI or app autorun is installed in, then start
+   or resume a session: a running session keeps the hooks it loaded when it
+   started. Config files, task state and `/ar:` commands carry over.
+2. A conversation of 100,000 to 199,999 tokens no longer gets a hold or a
+   warning by default. To keep the 1.0.0rc5 threshold in every session, run
+   `/ar:cache global set expired-min-tokens 100k` once in any session. Without
+   `global`, the command changes only the session it runs in. To set it in a
+   file instead, add `"cache_guard_expired_min_tokens": 100000` to
+   `~/.autorun/autorun.config.json` and run `autorun --restart-daemon`.
 
 ### Changed
 
-1. `/ar:cache` now holds prompts in T3 Code's Claude sessions by default, as
-   it does in the Claude Code terminal and desktop app. T3 Code also sends
-   prompts for another agent or a scheduled task, starting with
-   `[T3 Code: the agent in` or `[T3 Code: scheduled task`. Claude Code and
-   Codex sessions treat these as not typed by you and never hold them. They
-   were 661 of 2,988 T3 Code prompts in the maintainer's Claude Code history.
-2. `/ar:cache` can now hold a prompt in Pi and Prime Agent. Before, it only
-   warned, because the check ran in `before_agent_start`, which cannot cancel
-   a prompt. The extension now checks a prompt you type in Pi's `input`
-   event; on a hold it drops the prompt, shows the reason and puts the text
-   back in the editor, so Enter resends it. The terminal UI holds by default
-   under the same conditions as Claude Code. Print mode warns unless the
-   session runs `/ar:cache on`. Prompts sent over RPC or by an extension, and
-   messages queued during a turn, are not checked. In Pi, `/ar cache ok`
-   after a hold now starts a turn with the held prompt.
-3. `/ar:cache` now warns in Codex, which it could not read before. It reads
-   the newest `token_count` event in the rollout file and assumes a 1-hour
-   cache lifetime. After a `compacted` item it reports nothing until the
-   next response. Codex warns by default and holds only after `/ar:cache on`,
-   because its hook input does not say who typed a prompt: 542 of the 549
-   Codex rollouts on the maintainer's machine were T3 Code subagent threads
-   whose prompts an agent wrote. The reader got token counts from 547 of the
-   549; the other 2 end in a compaction.
-4. `/ar:cache` now warns in Gemini CLI and Qwen Code. It reads Gemini CLI
-   0.51 session files (`~/.gemini/tmp/<project>/chats/session-*.jsonl`,
-   including messages inside `{"$set": {"messages": [...]}}` lines) and older
-   single-file `.json` sessions, which it skipped before. Gemini and Qwen
-   count cached tokens inside the prompt total, so the context size no longer
-   counts them twice. Gemini CLI records assume a 30-minute cache lifetime
-   (CONFIG `cache_guard_gemini_assumed_lifetime_seconds`) and warn by default. On
-   the maintainer's Gemini sessions, the next request still read the cache
-   46% of the time after 10-30 idle minutes (n=94) and 15% after 30-60
-   minutes (n=20).
-5. `/ar:cache` now warns in Antigravity (`agy`). It reads the
-   `transcript.jsonl` named by the hook's `transcriptPath`, whose
-   `PLANNER_RESPONSE` rows record `input_tokens` and `cache_read_tokens`, so
-   the context size is exact. The rows record no cache lifetime, so the
-   notice uses the 5-minute default or your `/ar:cache set age`, and never
-   holds. On the maintainer's Gemini-backed Antigravity sessions the cache
-   was sometimes still read after 47 minutes and 2 hours, and sometimes
-   missed after 5 minutes, so no longer fixed guess fits.
-6. `/ar:cache` now warns in OpenCode. OpenCode gives the plugin no transcript
-   file, so before each prompt you type, the plugin reads the newest
-   response's token counts through OpenCode's SDK (`client.session.messages`,
-   newest 4 messages) and passes them with the prompt. It assumes a 1-hour
-   lifetime for an OpenAI provider and 5 minutes otherwise, unless you set
-   `/ar:cache set age`. It never holds: OpenCode 1.18.31 answers a prompt the
-   plugin stops with "Unexpected server error" (HTTP 500) and drops the
-   reason.
+1. `/ar:cache` now holds prompts in T3 Code's Claude sessions by default, as it
+   does in the Claude Code terminal and desktop app; in rc5 it only warned
+   there. Prompts that T3 Code writes for another agent or a scheduled task
+   begin with `[T3 Code: `, and in Claude and Codex sessions autorun now treats
+   them as written by an agent, not by you: `/ar:cache` never checks them, and
+   they no longer count as your reply to a task that autorun marked as waiting
+   on you. They were 661 of 2,988 T3 Code prompts in the maintainer's Claude
+   Code history.
+2. `/ar:cache` can now hold a prompt you type in Pi's terminal UI, and in Prime
+   Agent builds before 0.10.0, which run Pi; rc5 could only warn there. Pi
+   records no cache lifetime, so a hold needs one: the 1-hour lifetime assumed
+   for OpenAI models (item 9), which holds after 2 idle hours (item 10), or one
+   you set with `/ar cache set age 1h`. Otherwise Pi warns, as before. On a
+   hold, the prompt is not sent, the reason is shown, and the text goes back in
+   the editor so Enter sends it. After a hold, `/ar cache ok` sends the held
+   prompt. Pi's print mode (`pi -p`) only warns unless you opt in with
+   `/ar cache global on`, or by setting
+   `"cache_guard_expired_prompt_action": "block"` in
+   `~/.autorun/autorun.config.json`. Prompts sent over Pi's RPC mode or by
+   another extension, and messages queued during a turn, are not checked. Prime
+   Agent 0.10.0 and later has no hooks, so autorun cannot check it.
+3. `/ar:cache` now warns in Codex, whose session files it could not read before.
+   It assumes a 1-hour cache lifetime, and after Codex compacts a conversation
+   it skips the check until the next response. Codex sessions warn by default,
+   because Codex's hook input does not say whether a person or an agent wrote a
+   prompt, and T3 Code's subagent threads carry no `[T3 Code: ` mark: 542 of the
+   549 Codex sessions on the maintainer's machine were such threads. After you
+   opt in with `ar:cache on` (or `ar:cache global on`), Codex holds once the
+   session has been idle 2 hours (item 10), or past a lifetime you set with
+   `ar:cache set age`.
+4. `/ar:cache` now warns in Gemini CLI. It reads Gemini CLI 0.51 session files
+   and the older single-file `.json` sessions, which it skipped before, and
+   assumes a 30-minute cache lifetime. Gemini CLI and Qwen Code count cached
+   tokens inside the prompt total, and the context size no longer counts them
+   twice. Qwen Code already warned in rc5 and assumes a 5-minute lifetime.
+   Neither can hold a prompt. In the maintainer's Gemini CLI sessions, the next
+   request still read the cache in 46% of 94 requests sent after 10-30 idle
+   minutes and in 15% of 20 sent after 30-60 minutes.
+5. `/ar:cache` now warns in Antigravity (`agy`), using the token counts its
+   transcript records. It assumes the 5-minute default lifetime unless you set
+   one, for example `/ar:cache set age 30m`, and never holds. In the
+   maintainer's Gemini-backed Antigravity sessions, some requests still read the
+   cache after 47 minutes and after 2 hours, and others missed it after 5
+   minutes, so autorun does not assume a longer lifetime.
+6. `/ar:cache` now warns in OpenCode. Before each prompt you type, the plugin
+   reads the newest response's token counts from OpenCode. It assumes a 1-hour
+   lifetime when the provider ID contains `openai` and 5 minutes otherwise,
+   unless you set `/ar:cache set age`. It never holds: in OpenCode 1.18.31, a
+   prompt the plugin stops gets "Unexpected server error" (HTTP 500) and the
+   reason is not shown.
 7. The hold's first line, which Claude Code prints right after "blocked by
-   hook:", now gives the context size, the cache lifetime, how long ago it
-   expired, the threshold, the cost of sending, how to proceed and how to
-   save, and the session id:
+   hook:", now carries the numbers and the next step:
 
    ```text
    autorun cost saver held this prompt: 257k-token context, 1 h cache expired 4 h 48 m ago (threshold 200k); resending pays for all 257k at cache-write price. Send again to proceed, or /clear to save (resume later: claude --resume <id>).
    ```
 
    In 1.0.0rc5 that line read "ar:cache held this prompt. The prompt cache
-   expired 4 h 48 m ago, so sending it" and the rest followed on later lines.
-   A held `/compact` says "Run /compact again to proceed". Harnesses without
-   `/clear` say "start a new session to save (session <id>)", and a notice
-   (a prompt that was sent) starts "autorun cost notice, prompt sent". The
-   cost reads "uncached" when the last response wrote no cache tokens, as
-   OpenAI-backed responses do. The line does not show the model's context
-   window size, because Claude Code's hook input and transcript do not
-   record it.
-8. The default hold threshold rises from 100,000 to 200,000 tokens. Over 8
-   weeks of the maintainer's Claude Code sessions, 200k would have held 11.5
-   expired-cache prompts a week instead of 19.8 (42% fewer holds). The
-   expired-cache prompts sent without a hold rise from 0.03% to 0.39% of
-   weekly usage. The hold's "Check only larger contexts" line now suggests
-   twice the current threshold.
-9. A Pi or Prime Agent response from an OpenAI backend (`message.api`
-   contains "openai") now assumes a 1-hour cache lifetime instead of 5
-   minutes (CONFIG `cache_guard_openai_assumed_lifetime_seconds`). On the
-   maintainer's Pi sessions the next request still read the cache 91% of the
-   time after 30-40 idle minutes, so the 5-minute guess warned when nothing
-   had expired. OpenAI's prompt-caching guide gives GPT-5.6 and later a
-   30-minute minimum.
-10. In a session that holds, a prompt checked against an assumed lifetime
-    (items 3, 4 and 9) is held once the idle time reaches twice that
-    lifetime (CONFIG
-    `cache_guard_assumed_hold_factor`, default 2.0; 0 never holds on an
-    assumed lifetime). The generic 5-minute default still never holds. On
-    OpenAI-backed Pi sessions idle 2-4 hours, 2 of 31 next requests still
-    read the cache.
+   expired 4 h 48 m ago, so sending it", and the rest followed on later lines. A
+   held `/compact` says "Run /compact again to proceed". Outside Claude Code the
+   line ends "start a new session to save (session <id>)". A warning starts
+   "autorun cost notice, prompt sent:". The cost reads "uncached" when the last
+   response recorded no cache writes. The line does not show the model's context
+   window size, because Claude Code's hook input and transcript do not record
+   it.
+8. The default threshold rises from 100,000 to 200,000 tokens; smaller
+   conversations get neither a hold nor a warning. Over 8 weeks of the
+   maintainer's Claude Code sessions, 200k would have held 11.5 expired-cache
+   prompts a week instead of 19.8 (42% fewer holds). The extra cost of the
+   expired-cache prompts of 20,000 tokens and up that go out without a hold
+   rises from 0.03% to 0.39% of the maintainer's weekly Claude Code usage,
+   priced at API rates. The hold's "Check only larger contexts" line suggests
+   twice the current threshold, 400k at the new default.
+9. In Pi and Pi-based Prime Agent, a response from an OpenAI model (its recorded
+   API, or else its provider, contains `openai`) now assumes a 1-hour cache
+   lifetime instead of 5 minutes. In the maintainer's OpenAI-backed Pi sessions,
+   102 of 111 requests (92%) sent after 30-40 idle minutes still read the cache,
+   so the 5-minute guess warned while the cache was usually still live. OpenAI's
+   prompt-caching guide gives GPT-5.6 and later a 30-minute minimum.
+10. In Codex and in Pi and Prime Agent before 0.10.0, a prompt checked against
+    an assumed lifetime (items 3 and 9) is held only once the idle time reaches
+    twice that lifetime, so 2 hours for a 1-hour guess. Set
+    `cache_guard_assumed_hold_factor` in `~/.autorun/autorun.config.json` to
+    change the factor (default 2.0; 0 never holds on an assumed lifetime). The
+    5-minute default never holds. In OpenAI-backed Pi sessions idle 2-4 hours, 2
+    of 31 next requests still read the cache.
 11. `/ar:cache status` now says "tool-time thresholds disabled" where it said
-    "disabled", which read as if the prompt-time hold were off.
+    "disabled", which read as if the prompt-time hold were off. Tool-time
+    thresholds are the optional checks made before tool calls.
+
+### For contributors
+
+1. The Pi and Prime Agent extension checks a typed prompt in Pi's `input` event.
+   rc5 checked in `before_agent_start`, which cannot cancel a prompt.
+2. The Codex reader takes the newest usable `token_count` event in the rollout
+   file and stops at a `compacted` item. It read token counts from 547 of the
+   maintainer's 549 rollouts; the other 2 end in a compaction with no later
+   response.
+3. The Gemini CLI reader handles
+   `~/.gemini/tmp/<project>/chats/session-*.jsonl`, including messages inside
+   `{"$set": {"messages": [...]}}` lines. Its assumed lifetime is
+   `cache_guard_gemini_assumed_lifetime_seconds` (1800).
+4. The Antigravity reader opens the `transcript.jsonl` named by the hook's
+   `transcriptPath` and sums `input_tokens` and `cache_read_tokens` from
+   `PLANNER_RESPONSE` rows.
+5. The OpenCode plugin reads `client.session.messages` (newest 4 messages) and
+   forwards the newest assistant record with token usage.
+6. The OpenAI assumed lifetime is `cache_guard_openai_assumed_lifetime_seconds`
+   (3600). Codex records always get it; Pi records get it when `message.api`,
+   else `message.provider`, contains `openai` (case-insensitive).
 
 ## [1.0.0rc5] - 2026-12-06
 
-1.0.0rc5 fixes defects found in 1.0.0rc4. The most serious: an
-uninstall or upgrade could delete files you had added inside a skill or
-extension folder that autorun installed, with no copy kept. The release also
+1.0.0rc5 fixes defects found in 1.0.0rc4, including one that lost data:
+uninstalling or upgrading 1.0.0rc4 could delete files you had added to a skill
+or extension folder that autorun installed, and kept no copy. The release also
 fixes the Claude desktop app's task list, hooks run through the `autorun`
-command in that app, stale Codex skill copies, task-tracking writes on a full
-disk, and one hook failure under load on Linux. Three behaviors change: in the
-Claude Code terminal and the Claude desktop app, `/ar:cache` now holds a prompt
-sent after the prompt cache expired on a conversation of 100,000 tokens or more
-by default (Changed item 1 has the conditions) instead of only warning; `/ar:ok` takes
-several quoted patterns in one command; and Pi agents started by pi-subagents
-0.68.0 or newer now get autorun's tool checks.
+command in that app, stale Codex skill copies, autorun's own state writes on a
+full disk, and one hook failure under load on Linux. Three behaviors change:
+`/ar:cache` now holds an expired-cache prompt by default in the Claude Code
+terminal and the Claude desktop app (Changed items 1-5); `/ar:ok` takes several
+quoted patterns in one command; and Pi agents started by pi-subagents 0.68.0 or
+newer now get autorun's tool checks.
 
 ### Upgrading from 1.0.0rc4
 
 1. If you keep your own files in a skill or extension folder that autorun
    installed, do not run 1.0.0rc4's `autorun --uninstall` before you upgrade:
    that version deletes them with the folder (Fixed item 6). The install
-   commands replace 1.0.0rc4 in place.
-2. Quit and relaunch each installed coding CLI or app and start a new session,
-   because a session reads its hooks only when it starts. If you used the
-   Claude Code marketplace route, also run
-   `claude plugin install autorun-skills@autorun` first, because the
+   commands replace 1.0.0rc4 in place. Copy the files that Fixed item 6 lists as
+   not covered by its backup to another place before you upgrade.
+2. Quit and relaunch each coding CLI or app autorun is installed in, then start
+   or resume a session: a running session keeps the hooks it loaded when it
+   started. If you used the Claude Code marketplace route, first run
+   `claude plugin install autorun-skills@autorun` as well, because the
    marketplace update command updates `ar` only.
-3. Nothing else is required unless you keep your own files in a folder autorun
-   installed: Fixed item 6 lists the files a backup still does not cover, so
-   copy those elsewhere before you upgrade.
-   Config files, task state, and `/ar:` commands carry over. You will notice
-   four things. The install may warn that it kept skill
-   copies in `~/.agents/skills` that match no version it wrote, and it now
-   replaces the ones it can prove are its own (Fixed item 3). A file you
-   added to a folder autorun installed, under a name its ownership check skips
-   such as `SKILL.md.bak`, is copied under `~/.autorun/installer/backups/`
-   before that folder is removed or replaced (Fixed item 6). And autorun now keeps a
-   file `~/.autorun/disk.reserve` of 8 MiB while the disk has room (Fixed
-   item 4). To turn that off, put `{"disk_reserve_bytes": 0}` in
+3. Nothing else is required: config files, task state and `/ar:` commands carry
+   over.
+4. The install may warn that it kept skill copies in `~/.agents/skills` that
+   match no version it wrote. It now replaces the copies it can prove are its
+   own (Fixed item 3).
+5. A file you added to a folder autorun installed, under a name its ownership
+   check skips such as `SKILL.md.bak`, is copied to
+   `~/.autorun/installer/backups/` before that folder is removed or replaced
+   (Fixed item 6).
+6. autorun now keeps an 8 MiB file, `~/.autorun/disk.reserve`, while the disk
+   has room (Fixed item 4). To turn it off, put `{"disk_reserve_bytes": 0}` in
    `~/.autorun/autorun.config.json` and delete the file; the setting stops
-   autorun creating it and does not remove one that exists. And in the Claude
-   Code terminal and the Claude desktop app, a prompt sent after the prompt
-   cache expired on a context of 100,000 tokens or more (the default
-   threshold) is held once, when
-   the session's record states how long its cache lives or you set that with
-   `/ar:cache set age`; send the same text again to proceed, or run `/ar:cache warn` to get the 1.0.0rc4
-   notice back (Changed item 1).
+   autorun creating it but does not remove one that exists.
+7. In the Claude Code terminal and the Claude desktop app, a prompt sent after
+   the prompt cache expired, on a context of 100,000 tokens or more, is held
+   once when the cache lifetime is known. Send the same text again to proceed,
+   or run `/ar:cache warn` to get the 1.0.0rc4 warning back (Changed item 1).
 
 ### Changed
 
-1. In 1.0.0rc4 `/ar:cache` warned that the prompt cache had expired and still
-   sent the prompt; two Claude desktop prompts re-wrote 279k and 741k cached
-   tokens that way. In the Claude Code terminal and the Claude desktop app,
-   autorun now holds such a prompt when the conversation is 100,000 tokens or
-   more (`/ar:cache set expired-min-tokens` changes that) and the cache
-   lifetime is known, from the session's record or from
-   `/ar:cache set age`. Send the
-   same message again to send it once, or run `/ar:cache warn` to get the
-   notice back in that session. Claude Code started another way (by T3 Code,
-   for example) and the other coding CLIs warn by default; `/ar:cache on`
-   makes such a session hold where its prompt hook can stop a prompt. A hold
-   you asked for, with `/ar:cache on` in this release or in 1.0.0rc4 or with
-   `cache_guard_expired_prompt_action` set to `block` in the config file,
-   applies in those sessions as it did; a setting from an earlier release
-   that records only that the guard is on does not, and warns there.
-   Resending a held prompt also uses up a waiting `/ar:cache ok`, so a
-   leftover `ok` cannot pass a later prompt unseen; the same text keeps
-   passing until the next response, as it did. A prompt that 1.0.0rc4 held
-   just before the upgrade still passes when it is resent, with the notice
-   saying what the send costs. A manual `/compact` on such a cache is held
-   the same way, because summarizing re-sends the whole old context (one
-   such `/compact` re-sent 356k tokens 73 minutes into a 1-hour cache): run
-   the same `/compact` again to proceed. An automatic compaction is never
-   held, since blocking it would leave the context over its limit. After a
-   compaction the next prompt is not held for the context it replaced; the
-   check resumes with the next response. In the config file,
-   `cache_guard_expired_prompt_action` takes `block`, `warn` or `off`; any
-   other value is logged and treated as `block`.
-   The hook cannot tell text you type from text a program types into a
-   terminal session (`tmux send-keys`, a script driving the terminal), so
-   such a program is held the same way: have it send the text twice, or run
-   `/ar:cache warn` in that session or `/ar:cache global warn` for every
-   session without its own setting. `/ar:cache ok` typed after a hold sends
-   the held prompt in its place: on Claude Code a slash command is itself a
-   model request, so that request answers the held prompt, and no pass is
-   left over for a later expiry. A held prompt over 9,000 characters is not
-   sent that way (resend it), and with nothing held `/ar:cache ok` lets the
-   next prompt through. `/ar:ok cache`, that exact lowercase word, does the
-   same as `/ar:cache ok`; to allow a shell command that is literally named
-   `cache`, quote it: `/ar:ok 'cache'`.
-2. `/ar:ok` takes several literal patterns in one command when each is quoted:
+1. In the Claude Code terminal and the Claude desktop app, `/ar:cache` now holds
+   a prompt sent after the prompt cache expired. 1.0.0rc4 warned and sent it;
+   two Claude desktop prompts re-wrote 279k and 741k cached tokens that way. A
+   prompt is held when the conversation is 100,000 tokens or more
+   (`/ar:cache set expired-min-tokens` changes that) and the cache lifetime is
+   known, from the session's record or from `/ar:cache set age`. Send the same
+   text again to send it once, or run `/ar:cache warn` to get the warning back
+   in that session.
+2. Claude Code started another way (by T3 Code, for example) and the other
+   coding CLIs warn by default; `/ar:cache on` makes such a session hold where
+   its prompt hook can stop a prompt. A hold you asked for, with `/ar:cache on`
+   in this release or in 1.0.0rc4, or with `cache_guard_expired_prompt_action`
+   set to `block` in the config file, still applies in those sessions. A setting
+   from an earlier release that records only that the guard is on does not, and
+   those sessions warn. In the config file, `cache_guard_expired_prompt_action`
+   takes `block`, `warn` or `off`; any other value is logged and treated as
+   `block`.
+3. After a hold, `/ar:cache ok` sends the held prompt in its place: in Claude
+   Code a slash command is itself a model request, so that request answers the
+   held prompt, and no pass is left over for a later expiry. A held prompt over
+   9,000 characters is not sent that way; resend it. With nothing held,
+   `/ar:cache ok` lets the next prompt through. `/ar:ok cache`, that exact
+   lowercase word, does the same as `/ar:cache ok`; to allow a shell command
+   literally named `cache`, quote it: `/ar:ok 'cache'`. Resending a held prompt
+   also uses up a waiting `/ar:cache ok`, so a leftover `ok` cannot pass a later
+   prompt unseen; the same text keeps passing until the next response, as
+   before. A prompt that 1.0.0rc4 held just before the upgrade still passes when
+   it is resent, with a notice saying what the send costs.
+4. A manual `/compact` after the cache expired is held the same way, because
+   summarizing re-sends the whole old context: one such `/compact` re-sent 356k
+   tokens 73 minutes into a 1-hour cache. Run the same `/compact` again to
+   proceed. An automatic compaction is never held, since blocking it would leave
+   the context over its limit. After a compaction, the next prompt is not held
+   for the context it replaced; the check resumes with the next response.
+5. The hook cannot tell text you type from text a program types into a terminal
+   session (`tmux send-keys`, or a script driving the terminal), so such text is
+   held the same way. Have the program send the text twice, or run
+   `/ar:cache warn` in that session, or `/ar:cache global warn` for every
+   session without its own setting.
+6. `/ar:ok` takes several literal patterns in one command when each is quoted:
    `/ar:ok 'git push' 'gh pr create' 'gh pr edit' 72h` allows all three for 72
    hours, where 1.0.0rc4 needed three commands and rejected the second quoted
    string. The count, duration or `perm` word applies to every pattern, and
    nothing is stored if one pattern is invalid. Every form 1.0.0rc4 accepted
-   means what it did: an unquoted `/ar:ok git push` is still one pattern, and
-   a word outside quotes that is not a scope word is still an error. A quoted
-   word after the first pattern that is a bare count, duration or `perm`
-   word, such as `'5m'`, is read as the scope, as before, so a pattern spelled
-   that way goes first or in its own `/ar:ok` command. So does one that contains an escaped quote, and a
-   `regex:` or `glob:` pattern can only come first. `/ar:no` is unchanged.
+   means what it did: an unquoted `/ar:ok git push` is still one pattern, and an
+   unquoted word that is not a count, duration or `perm` is still an error. A
+   quoted pattern that reads as a scope, such as `'5m'`, is taken as the scope
+   when it follows another pattern, as before, so put it first or in its own
+   `/ar:ok` command. The same applies to a pattern that contains an escaped
+   quote, and a `regex:` or `glob:` pattern must come first. `/ar:no` is
+   unchanged.
 
 ### Fixed
 
 1. In the Claude desktop app's Code tab, autorun no longer pushes the session
    toward TaskCreate when the app has given it its own plan list,
    `mcp__ccd_turn__update_plan`. The app tells the model to use that list
-   instead of the Task tools, and autorun's SessionStart message used to say
-   the opposite. A desktop session now gets a conditional instruction: use the
-   plan list if the session has it, otherwise load the Task tools as before.
-   Once autorun sees the session call `mcp__ccd_turn__update_plan` (the call
-   itself, not the tool merely being available), it names that list outright
-   in its reply to that call, in a new session and in a resumed one. From then
-   on, for that session, autorun no longer refuses to end a turn because Task
-   tool tasks are unfinished, no longer reminds about tasks left untouched,
-   and no longer lists earlier tasks when the session starts. A desktop
-   session that never calls the plan list keeps the Task tools and those
-   three checks, as do terminal and SDK sessions.
+   instead of the Task tools, and autorun's SessionStart message used to say the
+   opposite. A desktop session now gets a conditional instruction: use the plan
+   list if the session has it, otherwise load the Task tools as before. Once
+   autorun sees the session call `mcp__ccd_turn__update_plan` (the call itself,
+   not the tool merely being available), it names that list outright in its
+   reply to that call, in a new session and in a resumed one. From then on, for
+   that session, autorun no longer refuses to end a turn because Task tool tasks
+   are unfinished, no longer reminds about tasks left untouched, and no longer
+   lists earlier tasks when the session starts. A desktop session that never
+   calls the plan list keeps the Task tools and those three checks, as do
+   terminal and SDK sessions.
 2. Hooks run as the console command `autorun --cli <harness>` now forward the
-   same harness variables as `hooks/hook_entry.py`. The Claude desktop app
-   loads the plugin's own `hooks/hooks.json`, which uses that command, and it
+   same harness variables as `hooks/hook_entry.py`. The Claude desktop app loads
+   the plugin's own `hooks/hooks.json`, which uses that command, and it
    forwarded none of them. So the daemon never saw
-   `CLAUDE_CODE_ENABLE_TODO_TOOLS`, and every such session reported
-   "autorun is not enforcing task tracking yet". Both paths now forward the same
-   four variables: `platforms.forwarded_harness_env_names()` is the list, and a
-   test fails if the copy in `hooks/hook_entry.py` differs.
-3. Codex now gets this release's skills when an earlier autorun left copies
-   in `~/.agents/skills` that lost their `.autorun-owned` marker, for example
+   `CLAUDE_CODE_ENABLE_TODO_TOOLS`, and every such session reported "autorun is
+   not enforcing task tracking yet". Both paths now forward the same four
+   variables: `platforms.forwarded_harness_env_names()` is the list, and a test
+   fails if the copy in `hooks/hook_entry.py` differs.
+3. Codex now gets this release's skills when an earlier autorun left copies in
+   `~/.agents/skills` that lost their `.autorun-owned` marker, for example
    because that directory is kept in git and the marker was ignored. Those
-   copies read as your own skills, so the install left them in place and
-   Codex, which reads that directory, kept running them instead of its plugin's
-   copies. An unmarked copy is now autorun's when every file in it is
-   byte-identical to a version autorun installed: the install records what it
-   publishes in `~/.autorun/installer/published-trees.json`, a file outside
-   the skill folders that survives a lost marker, and it carries a list of the
-   skill versions autorun committed before that. Such copies are retired and
-   the packaged ones take over. The comparison is by content, so a copy of a
-   shipped version that you placed there by hand, unchanged, counts as
-   autorun's too. A copy you edited, or a skill you wrote, is kept as before, and the warning now says it matches no version autorun
-   wrote. A folder that also holds a file of yours is kept too, even when the
-   file has a name the comparison skips elsewhere, such as `SKILL.md.bak`,
-   `notes~` or `.git/`. Only operating system and Python leftovers
-   (`.DS_Store`, `*.pyc` and similar) are ignored in this comparison; the
-   backup in item 6 skips a longer list. The record of what the install
+   copies read as your own skills, so the install left them in place and Codex,
+   which reads that directory, kept running them instead of its plugin's copies.
+   An unmarked copy is now autorun's when every file in it is byte-identical to
+   a version autorun installed: the install records what it publishes in
+   `~/.autorun/installer/published-trees.json`, a file outside the skill folders
+   that survives a lost marker, and it carries a list of the skill versions
+   autorun committed before that. Such copies are retired and the packaged ones
+   take over. The comparison is by content, so a copy of a shipped version that
+   you placed there by hand, unchanged, counts as autorun's too. A copy you
+   edited, or a skill you wrote, is kept as before, and the warning now says it
+   matches no version autorun wrote. A folder that also holds a file of yours is
+   kept too, even when the file has a name the comparison skips elsewhere, such
+   as `SKILL.md.bak`, `notes~` or `.git/`. Only operating system and Python
+   leftovers (`.DS_Store`, `*.pyc` and similar) are ignored in this comparison;
+   the backup in item 6 skips a longer list. The record of what the install
    published is taken from the copy autorun staged, before it becomes visible,
    so an edit you save right after an install cannot be mistaken for autorun's
    own text. One case is not handled: an old skill folder whose name differs
@@ -271,70 +294,68 @@ several quoted patterns in one command; and Pi agents started by pi-subagents
    recognized as the earlier copy. On a case-sensitive filesystem it is left
    beside the new folder. Nothing is deleted.
 4. When a full disk stops autorun from opening or saving its own state or
-   starting its daemon, autorun now frees a file it holds for that purpose and
-   tries once more; the limits are listed at the end of this item. On
-   2026-11-13 SQLite could not create its `-wal` and `-shm` files
+   starting its daemon, autorun now deletes a reserve file it keeps for that
+   purpose and tries once more; the limits are listed at the end of this item.
+   On 2026-11-13 SQLite could not create its `-wal` and `-shm` files
    (`unable to open database file`) and every tool call was refused, so the
    agent that had to free space could not run a command; on 2026-11-15 a full
    disk also stopped the daemon from starting, because creating `daemon.flock`
    failed with ENOSPC. autorun now keeps `~/.autorun/disk.reserve`, 8 MiB
-   (`disk_reserve_bytes`; 0 stops autorun creating it), created while the volume has four
-   times that free. When opening the SQLite state database, saving the JSON
-   state file, taking the daemon lock or creating the daemon's socket fails on
-   a volume with under half the reserve free, or with a disk-quota error
-   (EDQUOT) on the reserve's volume, autorun deletes the reserve and
-   retries once; the daemon recreates it when space returns. A real
-   full volume that made the 1.0.0rc4 daemon degrade every tool call
-   (`state_evaluation_failed`) now runs them normally. Guarded deletions still
-   need `/ar:ok rm` typed by you, which works again once state can be written.
-   The reserve has limits. It does not cover a write that fails inside an open
-   SQLite transaction. It
-   frees bytes, not inodes, so a volume that has run out of inodes is not
-   helped. On a volume with snapshots or transparent compression, deleting it
-   may free less than 8 MiB. For the JSON save, the daemon lock and the
-   daemon's socket, only an out-of-space error on the reserve's own volume
-   releases it; a permission error on a nearly full disk leaves it in place.
-   A state file reached through a symlink onto another volume is not covered. Creating or releasing the reserve cannot itself
-   raise an error: a failure there is logged and ignored. When the daemon
-   lock cannot be created, the log warning now names the lock path and the
-   error number (for example `errno 28, No space left on device`). It used to
-   print `(NFS?)` and the error text with no path.
+   (`disk_reserve_bytes`; 0 stops autorun creating it), created while the volume
+   has four times that free. When opening the SQLite state database, saving the
+   JSON state file, taking the daemon lock or creating the daemon's socket fails
+   on a volume with under half the reserve free, or with a disk-quota error
+   (EDQUOT) on the reserve's volume, autorun deletes the reserve and retries
+   once; the daemon recreates it when space returns. A real full volume that
+   made the 1.0.0rc4 daemon degrade every tool call (`state_evaluation_failed`)
+   now runs them normally. Guarded deletions still need `/ar:ok rm` typed by
+   you, which works again once state can be written. The reserve has limits. It
+   does not cover a write that fails inside an open SQLite transaction. It frees
+   bytes, not inodes, so a volume that has run out of inodes is not helped. On a
+   volume with snapshots or transparent compression, deleting it may free less
+   than 8 MiB. For the JSON save, the daemon lock and the daemon's socket, only
+   an out-of-space error on the reserve's own volume releases it; a permission
+   error on a nearly full disk leaves it in place. A state file reached through
+   a symlink onto another volume is not covered. Creating or releasing the
+   reserve cannot itself raise an error: a failure there is logged and ignored.
+   When the daemon lock cannot be created, the log warning now names the lock
+   path and the error number (for example `errno 28, No space left on device`).
+   It used to print `(NFS?)` and the error text with no path.
 5. A hook sent while the daemon's connection queue is full is now retried
    instead of failing with "Daemon accepted the request but did not answer:
    ConnectionResetError('Connection lost')". On Linux such a connection attempt
    returns a socket that never connected, and the request written to it went
    nowhere. 1.0.0rc4 retried this when the first read failed (EINVAL) but not
-   when the first write did. `ipc.connect` now asks the socket for its peer
-   and reports a socket without one as a refused connection, before anything
-   is sent, so the client waits and reconnects.
-6. Uninstalling or upgrading autorun deleted a skill or extension folder it
-   had installed together with files you had added to it, with no copy. This
-   covered names such as `SKILL.md.bak`, `notes~`, `.git/` and `__pycache__/`,
-   which the install's ownership check skipped, and it happened on uninstall, on
-   upgrade, when the install adopted a folder, with `--force`, and when the
-   install replaced a folder it had proven to be its own with a link. Before
-   it removes or replaces a folder, autorun now looks through it once. If it
-   finds a file that is not one autorun installed, it copies the folder to
-   `~/.autorun/installer/backups/` first. It
-   ignores files an operating system or Python regenerates (`.DS_Store`,
-   `._*`, `Thumbs.db`, `*.pyc`), test and lint caches (`.pytest_cache`,
-   `.mypy_cache`, `.ruff_cache`, `htmlcov`, coverage files), and the `.venv` of
-   an old Claude plugin cache version, so an ordinary upgrade makes no backup.
-   Four limits remain. In a folder that has no autorun marker and is known to be
-   autorun's only from a harness's install record, a file of yours under an
-   ordinary name such as `notes.md` is still not covered. A file of yours that
-   carries the name of a harness's own record (`qwen-extension.json`,
-   `.gemini-extension-install.json`), or sits in a `.venv` folder below the top of a
-   Claude plugin cache version, is treated as that record or runtime: it does
-   not cause a backup, and the `.venv` content is left out of one made for
-   another file. A named pipe (FIFO) inside a skill or extension folder,
-   under a name the install reads, makes the install wait forever on it; stop
-   that install, remove the pipe and run it again.
-   And apart from a forced refresh of a Claude plugin cache, the install
-   output does not name the backup it made, so look in that directory after
-   an upgrade or uninstall if you kept files in an autorun folder.
-7. Starting a session cost more CPU the more sessions the daemon had cached. Each
-   state write scanned every cached key of every session, and each
+   when the first write did. `ipc.connect` now asks the socket for its peer and
+   reports a socket without one as a refused connection, before anything is
+   sent, so the client waits and reconnects.
+6. Uninstalling or upgrading autorun deleted a skill or extension folder it had
+   installed together with files you had added to it, with no copy. This covered
+   names such as `SKILL.md.bak`, `notes~`, `.git/` and `__pycache__/`, which the
+   install's ownership check skipped, and it happened on uninstall, on upgrade,
+   when the install adopted a folder, with `--force`, and when the install
+   replaced a folder it had proven to be its own with a link. Before it removes
+   or replaces a folder, autorun now looks through it once. If it finds a file
+   that is not one autorun installed, it copies the folder to
+   `~/.autorun/installer/backups/` first. It ignores files an operating system
+   or Python regenerates (`.DS_Store`, `._*`, `Thumbs.db`, `*.pyc`), test and
+   lint caches (`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `htmlcov`,
+   coverage files), and the `.venv` of an old Claude plugin cache version, so an
+   ordinary upgrade makes no backup. Four limits remain. In a folder that has no
+   autorun marker and is known to be autorun's only from a harness's install
+   record, a file of yours under an ordinary name such as `notes.md` is still
+   not covered. A file of yours that carries the name of a harness's own record
+   (`qwen-extension.json`, `.gemini-extension-install.json`), or sits in a
+   `.venv` folder below the top of a Claude plugin cache version, is treated as
+   that record or runtime: it does not cause a backup, and the `.venv` content
+   is left out of one made for another file. A named pipe (FIFO) inside a skill
+   or extension folder, under a name the install reads, makes the install wait
+   forever on it; stop that install, remove the pipe and run it again. And apart
+   from a forced refresh of a Claude plugin cache, the install output does not
+   name the backup it made, so look in that directory after an upgrade or
+   uninstall if you kept files in an autorun folder.
+7. Starting a session cost more CPU the more sessions the daemon had cached.
+   Each state write scanned every cached key of every session, and each
    `get_session_manager()` call resolved the state directory path again, about
    seven times per hook. A write now looks up only its own session's keys, and
    the resolved path is remembered per unresolved input. On macOS 300 session
@@ -342,27 +363,28 @@ several quoted patterns in one command; and Pi agents started by pi-subagents
    grows with the number of cached sessions. A state directory symlink that is
    retargeted while the daemon runs is not noticed until it restarts.
 8. Pi agents started by the pi-subagents add-on ran tools without autorun's
-   checks unless each role was set up to load autorun. With pi-subagents
-   0.68.0 or newer, autorun now registers itself with the add-on so the agents
-   it starts load autorun without that setup, and Pi without the add-on works
-   as before. autorun still cannot tell a foreground child agent
-   apart from its parent session.
+   checks unless each role was set up to load autorun. With pi-subagents 0.68.0
+   or newer, autorun now registers itself with the add-on so the agents it
+   starts load autorun without that setup, and Pi without the add-on works as
+   before. autorun still cannot tell a foreground child agent apart from its
+   parent session.
 9. `autorun --status` now uses the `--skill-placement` value you give it. It
-   accepted the option and ignored it, so after `autorun --install
-   --skill-placement both` a status check listed every shared skill copy as
-   `retire ... no longer shipped` and exited 1. The option still applies only
-   to the command it is given to: a later `autorun --install` without it
-   returns to the placement set in the environment or the config file, or to
-   the default, and under the default it removes those shared copies.
+   accepted the option and ignored it, so after
+   `autorun --install --skill-placement both` a status check listed every shared
+   skill copy as `retire ... no longer shipped` and exited 1. The option still
+   applies only to the command it is given to: a later `autorun --install`
+   without it returns to the placement set in the environment or the config
+   file, or to the default, and under the default it removes those shared
+   copies.
 10. `autorun --status` reported `FAIL Claude cache ar@autorun <version>` and
     `pdf-extractor@autorun <version>`, listing hundreds of files, when Claude's
     plugin cache had been written the other way: from a source checkout
     (`python -m autorun --install`) when the check ran from the installed
-    `autorun` command, or the other way round. Nothing was wrong with the
-    files; the two routes install different layouts. Such a cache is now
-    checked against the file hashes autorun recorded when it wrote it. An edited
-    or deleted file still fails, and an intact cache is a warning that names
-    the route that wrote it.
+    `autorun` command, or the other way round. Nothing was wrong with the files;
+    the two routes install different layouts. Such a cache is now checked
+    against the file hashes autorun recorded when it wrote it. An edited or
+    deleted file still fails, and an intact cache is a warning that names the
+    route that wrote it.
 
 ### For contributors
 
@@ -374,9 +396,8 @@ several quoted patterns in one command; and Pi agents started by pi-subagents
    `test_the_private_tmux_server_outlives_its_last_session` covers it.
 2. `test_session_targeting_regression.py` sent Ctrl-C to a shell that had not
    yet installed its signal handlers on the same runners, which closed the
-   session. `setup_method` now checks that `new-session` succeeded and waits
-   for a shell prompt, and a failed send reports the server's sessions and
-   panes.
+   session. `setup_method` now checks that `new-session` succeeded and waits for
+   a shell prompt, and a failed send reports the server's sessions and panes.
 3. `test_revision_3_upgrade_cost` in `test_state_store_benchmark.py` timed one
    migration per size and failed when a shared runner stalled once. It now
    builds three fresh stores per size and keeps the fastest.
