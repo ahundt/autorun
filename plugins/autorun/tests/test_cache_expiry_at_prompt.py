@@ -160,7 +160,18 @@ def blocked(response: dict | None) -> bool:
         response.get("decision") in {"block", "deny"}
         or hook_output.get("permissionDecision") == "deny"
         or response.get("continue") is False
+        or response.get("terminationBehavior") == "terminate"
     )
+
+
+def model_text(response: dict | None) -> str:
+    """What the model reads of an allowed prompt's response, on any harness."""
+    response = response or {}
+    texts = [(response.get("hookSpecificOutput") or {}).get("additionalContext") or ""]
+    for step in response.get("injectSteps") or []:
+        inner = step.get("systemMessage")
+        texts.append(step.get("ephemeralMessage") or (inner or {}).get("systemMessage") or "")
+    return "\n".join(filter(None, texts))
 
 
 def text_of(response: dict | None) -> str:
@@ -743,13 +754,39 @@ def test_a_prompt_denial_blocks_exactly_where_the_platform_declares_it(clock, cl
     response = EventContext(session_id=f"k4-{cli_type}", event="UserPromptSubmit", prompt="hi", cli_type=cli_type).deny(reason)
     assert blocked(response) == ("UserPromptSubmit" in protocol.context_events_with_block_decision), response
     assert reason in text_of(response), f"the denial text was dropped on {cli_type}: {response}"
-    if blocked(response):
+    if blocked(response) and cli_type != "antigravity":
         assert response.get("reason") == reason and response.get("systemMessage") == reason, response
 
 
-def test_claude_and_codex_block_a_denied_prompt():
+def test_every_harness_blocks_a_denied_prompt():
+    """Each can stop a prompt; platforms.py names the evidence beside each protocol."""
     blocking = {p.name for p in hook_platforms() if "UserPromptSubmit" in p.hook_protocol.context_events_with_block_decision}
-    assert {"claude", "codex"} <= blocking, blocking
+    assert blocking == {p.name for p in hook_platforms()}, blocking
+
+
+@pytest.mark.parametrize("cli_type", sorted(p.name for p in hook_platforms()))
+def test_the_cost_notice_reaches_the_user_and_never_the_model(clock, cli_type):
+    session = armed(PI_NO_LIFETIME, cli_type, mode="warn")
+    session.command("ar:cache set age 1h")
+    response = session.prompt("Continue with the refactor.")
+    assert outcome(response) == "notice", response
+    assert model_text(response) == "", f"{cli_type} put the cost notice in the model's context: {response}"
+
+
+def test_antigravity_stops_the_turn_and_survives_a_second_filtering():
+    """The hook client filters what the daemon already filtered, as PreInvocation."""
+    from autorun.core import validate_hook_response
+
+    denied = EventContext(session_id="agy", event="UserPromptSubmit", prompt="hi", cli_type="antigravity").deny("why")
+    assert denied == {"injectSteps": [{"errorMessage": {"userMessage": "why"}}], "terminationBehavior": "terminate"}
+    assert validate_hook_response("PreInvocation", denied, "antigravity") == denied
+
+
+def test_antigravity_ok_sends_the_held_prompt_to_the_model(clock):
+    session = armed(PI_NO_LIFETIME, "antigravity")
+    session.command("ar:cache set age 1h")
+    assert blocked(session.prompt("Continue with the refactor."))
+    assert "<held-prompt>\nContinue with the refactor.\n</held-prompt>" in model_text(session.command("ar:cache ok"))
 
 
 @pytest.mark.parametrize("cli_type", sorted(p.name for p in hook_platforms()))
@@ -1261,14 +1298,15 @@ def test_an_opencode_frame_record_warns_through_the_daemon(clock, opencode_daemo
         assert f"assuming a {lifetime} lifetime" in text_of(response), response
 
 
-def test_opencode_warns_but_never_holds_even_when_switched_on(clock, opencode_daemon):
-    """A throwing chat.message hook loses its reason in OpenCode (HTTP 500), so no hold."""
+def test_opencode_holds_after_the_user_switches_holding_on(clock, opencode_daemon):
+    """The plugin stops the prompt and shows the reason itself (test_opencode_bridge.py)."""
     session_id = f"opencode-{uuid.uuid4().hex[:10]}"
     opencode_prompt(opencode_daemon, session_id, "ar:cache on", None)
     opencode_prompt(opencode_daemon, session_id, "ar:cache set age 1h", None)
     response = opencode_prompt(opencode_daemon, session_id, "Continue with the refactor.", opencode_record())
-    assert outcome(response) == "notice", response
-    assert RESEND_LINE not in text_of(response), response
+    assert outcome(response) == "hold" and RESEND_LINE in text_of(response), response
+    resent = opencode_prompt(opencode_daemon, session_id, "Continue with the refactor.", opencode_record())
+    assert not blocked(resent), resent
 
 
 @pytest.mark.parametrize("cli_type", ["pi", "prime"])
@@ -1501,10 +1539,13 @@ def test_pi_print_mode_only_tells_and_ok_after_a_tui_hold_sends_the_held_prompt(
     (tmp_path / "tui").mkdir()
     printed, _frames = _drive_pi_prompts(tmp_path / "print", "pi", "print", '''
 results.input = await input(text, "interactive");
-results.started = await start(text);
+results.stderr = [];
+process.stderr.write = (line) => { results.stderr.push(line); return true; };
+results.started = (await start(text)) ?? null;
 ''', frame_count=1)
     assert printed["results"]["input"] == {"action": "continue"}, printed
-    assert "cost notice, prompt sent" in json.dumps(printed["results"]["started"]), printed
+    # The user reads it; the model and the run's stdout do not get it.
+    assert printed["results"]["started"] is None and "cost notice, prompt sent" in printed["results"]["stderr"][0], printed
 
     tui, _frames = _drive_pi_prompts(tmp_path / "tui", "pi", "tui", '''
 results.held = await input(text, "interactive");
@@ -1516,10 +1557,7 @@ await commands.get("ar").handler("cache ok", ctx);
 
 
 @pytest.mark.parametrize("cli_type", sorted(p.name for p in hook_platforms()))
-def test_where_a_prompt_cannot_be_blocked_the_check_warns_in_block_mode(clock, cli_type):
-    """Gemini CLI and Qwen show a message and cannot stop the prompt. There
-    `/ar:cache on` warns, and never claims the prompt was held back or offers
-    to resend it. Pi and Prime Agent hold from their `input` event."""
+def test_cache_on_holds_or_warns_and_offers_a_resend_only_when_it_holds(clock, cli_type):
     can_block = "UserPromptSubmit" in PLATFORMS[cli_type].hook_protocol.context_events_with_block_decision
     session = armed(PI_NO_LIFETIME, cli_type, mode="on")
     session.command("ar:cache set age 1h")
@@ -1660,9 +1698,10 @@ def _qwen_jsonl(path: Path, idle_seconds: float) -> Path:
     ("gemini", lambda p, idle: _gemini_legacy_json(p.with_suffix(".json"), idle)),
     ("qwen", _qwen_jsonl),
 ])
-def test_gemini_and_qwen_transcripts_warn_when_expired_and_stay_silent_when_fresh(clock, tmp_path, cli_type, build):
+def test_gemini_and_qwen_transcripts_speak_when_expired_and_stay_silent_when_fresh(clock, tmp_path, cli_type, build):
     stale = armed(build(tmp_path / "stale.jsonl", 7200), cli_type).prompt("Continue with the refactor.")
-    assert outcome(stale) == "notice", f"{cli_type}: an expired 250k-token context was not reported: {stale}"
+    # Past twice the 30-minute Gemini guess `on` holds; the generic guess never does.
+    assert outcome(stale) == ("hold" if cli_type == "gemini" else "notice"), f"{cli_type}: an expired 250k-token context was not reported: {stale}"
     guess = "assuming a 30 m lifetime" if cli_type == "gemini" else "assuming a 5 m lifetime"
     assert guess in text_of(stale), f"{cli_type} records no lifetime: the notice must name its guess: {stale}"
     fresh = armed(build(tmp_path / "fresh.jsonl", 60), cli_type).prompt("Continue with the refactor.")

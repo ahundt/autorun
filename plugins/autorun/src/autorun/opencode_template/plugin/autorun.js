@@ -2,7 +2,7 @@
 // Policy and command parsing remain in Python; this file maps OpenCode events
 // to portable hook frames and native veto behavior.
 
-import { createDaemonBridge, degradedNotice, denialReason, responseMessage } from "./daemon-client.mjs"
+import { allowNotice, createDaemonBridge, denialReason, isDegraded, responseMessage } from "./daemon-client.mjs"
 
 const bridge = createDaemonBridge({
   cliType: "opencode",
@@ -14,6 +14,8 @@ const bridge = createDaemonBridge({
 // The model calls this through the `autorun` tool, so it runs as the model:
 // commands that change permissions answer that only the user can run them.
 export async function runArCommand(command, directory, sessionId) {
+  // OpenCode also calls every exported function once at startup, as a plugin.
+  if (typeof command !== "string") return {}
   return bridge.runCommand(command, directory, sessionId, {}, "model")
 }
 
@@ -26,6 +28,12 @@ function promptText(parts) {
 
 function hasSyntheticPart(parts) {
   return (Array.isArray(parts) ? parts : []).some((part) => part?.synthetic === true)
+}
+
+const todoReplyKey = "todo.updated"
+
+function modelText(response) {
+  return response?.hookSpecificOutput?.additionalContext || ""
 }
 
 function sessionInfo(result) {
@@ -96,6 +104,31 @@ async function surfaceStopDenial(client, sessionID, directory, reason) {
     return
   }
   await warnCannotContinue(client, directory, reason)
+}
+
+// Text for the user alone: the model never sees a toast.
+async function showUser(client, directory, message, duration = 12000) {
+  if (typeof client?.tui?.showToast !== "function") return
+  try {
+    await client.tui.showToast({ query: { directory }, body: { title: "Autorun", message, variant: "warning", duration } })
+  } catch {
+    // A notice that cannot be shown must not fail the prompt or the tool.
+  }
+}
+
+// OpenCode reports a prompt its plugin stopped as "Unexpected server error"
+// and shows one toast at a time, so the reason follows that error's toast.
+const heldPromptNoticeDelayMs = 400
+function explainHeldPrompt(client, directory, parts, reason) {
+  setTimeout(async () => {
+    // With an attachment the text alone is not the prompt; the up arrow
+    // brings back both.
+    const textOnly = (Array.isArray(parts) ? parts : []).every((part) => part?.type === "text")
+    if (textOnly && typeof client?.tui?.appendPrompt === "function") {
+      await client.tui.appendPrompt({ query: { directory }, body: { text: promptText(parts) } }).catch(() => {})
+    }
+    await showUser(client, directory, reason, 30000)
+  }, heldPromptNoticeDelayMs)
 }
 
 async function warnCannotContinue(client, directory, reason) {
@@ -246,9 +279,14 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
         cwd: String(directory ?? ""),
       })
       const blocked = denialReason(response)
-      if (blocked) throw new Error(blocked)
-      const message = responseMessage(response)
-      if (message && Array.isArray(output?.parts)) output.parts.push(noticePart(message))
+      if (blocked) {
+        explainHeldPrompt(client, directory, output?.parts, blocked)
+        throw new Error(blocked)
+      }
+      const forModel = modelText(response)
+      if (forModel && Array.isArray(output?.parts)) output.parts.push(noticePart(forModel))
+      const forUser = response?.systemMessage
+      if (forUser && forUser !== forModel) await showUser(client, directory, forUser)
     },
 
     "tool.execute.before": async (input, output) => {
@@ -261,14 +299,14 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
       })
       const reason = denialReason(response)
       if (reason) throw new Error(reason)
-      const notice = degradedNotice(response)
+      const notice = allowNotice(response)
       if (notice) {
         if (!toolNotices.has(input.sessionID)) toolNotices.set(input.sessionID, new Map())
         toolNotices.get(input.sessionID).set(input.callID, notice)
         if (typeof client?.tui?.showToast === "function") {
           Promise.resolve().then(() => client.tui.showToast({
             query: { directory },
-            body: { title: "Autorun is degraded", message: notice, variant: "warning" },
+            body: { title: isDegraded(notice) ? "Autorun is degraded" : "Autorun", message: notice, variant: "warning" },
           })).catch(() => {})
         }
       }
@@ -276,19 +314,22 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
 
     "tool.execute.after": async (input, output) => {
       const notices = toolNotices.get(input.sessionID)
-      const notice = notices?.get(input.callID)
+      const pending = [notices?.get(input.callID), notices?.get(todoReplyKey)]
       notices?.delete(input.callID)
+      notices?.delete(todoReplyKey)
       if (notices?.size === 0) toolNotices.delete(input.sessionID)
-      if (notice && output && typeof output.output === "string") {
-        output.output += `\n\n${notice}`
-      }
       // Activity resets the Stop loop; todo.updated owns task-result capture.
-      await bridge.askDaemon({
+      const response = await bridge.askDaemon({
         hook_event_name: "PostToolUse",
         session_id: input.sessionID,
         tool_name: input.tool,
         cwd: String(directory ?? ""),
       })
+      const text = [...pending, modelText(response)].filter(Boolean).join("\n\n")
+      if (!text || !output) return
+      // An MCP tool's result is a content list; every other tool's is a string.
+      if (typeof output.output === "string") output.output += `\n\n${text}`
+      else if (Array.isArray(output.content)) output.content.push({ type: "text", text })
     },
 
     "experimental.session.compacting": async (input, output) => {
@@ -317,7 +358,16 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
           cwd: String(directory ?? ""),
         })
         const reason = denialReason(response)
-        if (!reason) return
+        if (!reason) {
+          const notice = allowNotice(response)
+          if (notice && typeof client?.tui?.showToast === "function") {
+            await client.tui.showToast({
+              query: { directory },
+              body: { title: "Autorun", message: notice, variant: "info" },
+            }).catch(() => {})
+          }
+          return
+        }
         await surfaceStopDenial(
           client,
           String(properties.sessionID),
@@ -340,14 +390,20 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
       // No session id means no session to attribute the list to; sending ""
       // would file it under a per-process key every session shares.
       if (!properties.sessionID || !Array.isArray(todos)) return
-      await bridge.askDaemon({
+      const sessionID = String(properties.sessionID)
+      const reply = modelText(await bridge.askDaemon({
         hook_event_name: "PostToolUse",
-        session_id: String(properties.sessionID),
+        session_id: sessionID,
         tool_name: "todowrite",
         tool_input: { todos },
         tool_result: JSON.stringify({ todos }),
         cwd: String(directory ?? ""),
-      })
+      }))
+      // This event has no result to add to; the next finished tool carries it.
+      if (reply) {
+        if (!toolNotices.has(sessionID)) toolNotices.set(sessionID, new Map())
+        toolNotices.get(sessionID).set(todoReplyKey, reply)
+      }
     },
 
     dispose: async () => {

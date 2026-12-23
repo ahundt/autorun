@@ -18,7 +18,8 @@ re-write an expired cache of 200,000 tokens or more. Prompts T3 Code marks as
 sent by another agent or a scheduled task (`[T3 Code: ...`) are never held,
 and neither are Pi prompts sent over RPC or by an extension. Other SDK hosts,
 unknown entrypoints and other harnesses only warn by default when cache data
-is available.
+is available; `/ar:cache on` makes them hold where the cache lifetime is known
+(see [Where it applies](#where-it-applies)).
 
 Example hold in Claude Code:
 
@@ -59,8 +60,10 @@ of "around 5 to 10 minutes of inactivity". Google documents [no implicit-cache
 lifetime](https://aistudio.google.com/docs/caching). Claude Code requests the
 1-hour lifetime only for the main conversation on a subscription
 ([Claude Code docs](https://code.claude.com/docs/en/prompt-caching)); with an
-API key, a cloud provider or usage credits it is 5 minutes. A guessed lifetime
-only warns, never holds a prompt, and the message says what it assumed.
+API key, a cloud provider or usage credits it is 5 minutes. This
+5-minute guess only warns. The longer guesses for OpenAI-backed records and
+Gemini CLI (below) can hold, but only after twice the guessed time. The message
+says what it assumed.
 Anthropic measures the lifetime from the start of the request; autorun
 measures from the last response. The check needs a record that reports
 at least one cache-read or cache-write token.
@@ -123,9 +126,9 @@ Token units: `50000`, `50,000`, `50_000`, `50k`, `.5M`. Durations: `5s`, `5m`,
 | Claude Code | yes, with the lifetime written | terminal, desktop app and T3 Code hold by default; other entrypoints warn unless you opt in with `/ar:cache on` |
 | Codex | yes, in the rollout's `token_count` events, with no lifetime | warns, assuming 1 hour (Codex is OpenAI-backed); a compaction clears the reading until the next response. Hook input does not say whether a person typed the prompt (T3 Code's delegated Codex threads send agent-written prompts), so it holds only after `/ar:cache on`, and then only after 2 idle hours |
 | Pi, Prime Agent below 0.10.0 | yes, with no lifetime | uses the lifetime you set with `/ar cache set age <duration>`, else an assumed 1 hour when an OpenAI backend answered (`message.api`, else `message.provider`, contains "openai", ignoring case; CONFIG `cache_guard_openai_assumed_lifetime_seconds`) or 5 minutes otherwise (see above). A prompt typed in the terminal UI is checked from Pi's `input` event and held like Claude Code's (a set age, or past twice the assumed lifetime); the text goes back in the editor, so Enter resends it. Print mode (`pi -p`) warns unless you opt in with `/ar cache global on` or `cache_guard_expired_prompt_action` set to `block` in the config file, and then holds only under the same lifetime rule; RPC and extension prompts and messages queued during a turn are not checked |
-| Gemini CLI, Qwen Code | yes, with no lifetime: Gemini 0.51 `chats/session-*.jsonl` (`type: "gemini"` messages with `tokens.input`/`tokens.cached`, also inside `$set` rewrites) and older `.json` sessions; Qwen `chats/<session>.jsonl` assistant records with `usageMetadata` (read from its source; no local Qwen transcript was available to check) | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 30 minutes for Gemini CLI (it documents no fixed lifetime; measured: 72% of requests still read the cache after 5-10 idle minutes, 15% after 30-60) and 5 minutes for Qwen Code; never blocks |
-| Antigravity | yes, with no lifetime: `PLANNER_RESPONSE` rows in the `transcriptPath` JSONL carry `input_tokens` and `cache_read_tokens` | warns on the first model call of a turn using the lifetime rule above (5 minutes unless you set an age); never blocks |
-| OpenCode | yes, with no lifetime: the plugin reads the newest response's tokens through OpenCode's SDK (`client.session.messages`) and sends them with the prompt | warns using the lifetime you set, else an assumed 1 hour for an OpenAI provider (`providerID` contains "openai") or 5 minutes otherwise. Never holds: OpenCode replies "Unexpected server error" to a prompt its plugin stops and drops the reason, so `on` also warns |
+| Gemini CLI, Qwen Code | yes, with no lifetime: Gemini 0.51 `chats/session-*.jsonl` (`type: "gemini"` messages with `tokens.input`/`tokens.cached`, also inside `$set` rewrites) and older `.json` sessions; Qwen `chats/<session>.jsonl` assistant records with `usageMetadata` (read from its source; no local Qwen transcript was available to check) | warns using the lifetime you set with `/ar:cache set age <duration>`, else an assumed 30 minutes for Gemini CLI (it documents no fixed lifetime; measured: 72% of requests still read the cache after 5-10 idle minutes, 15% after 30-60) and 5 minutes for Qwen Code. Holds only after `/ar:cache on`: with an age you set, or on Gemini CLI also past twice the assumed 30 minutes |
+| Antigravity | yes, with no lifetime: `PLANNER_RESPONSE` rows in the `transcriptPath` JSONL carry `input_tokens` and `cache_read_tokens` | warns on the first model call of a turn using the lifetime rule above (5 minutes unless you set an age). Holds only after `/ar:cache on` and `/ar:cache set age <duration>`; a held turn ends with an error message before the model is called |
+| OpenCode | yes, with no lifetime: the plugin reads the newest response's tokens through OpenCode's SDK (`client.session.messages`) and sends them with the prompt | warns using the lifetime you set, else an assumed 1 hour for an OpenAI provider (`providerID` contains "openai") or 5 minutes otherwise. Holds only after `/ar-cache on`: with an age you set, or past twice the assumed hour for an OpenAI provider. A notice gives the reason and your text goes back in the input, so Enter resends it; if the prompt had an attachment, press the up arrow instead. Outside the terminal UI (`opencode run`), a held prompt fails with "Unexpected server error" and no reason |
 | ForgeCode | sends autorun no events | not applicable |
 
 A response that arrives after the lifetime while a turn is already running

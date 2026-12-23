@@ -31,7 +31,6 @@ Features:
 
 from __future__ import annotations
 
-import math
 import os
 import re
 import subprocess
@@ -113,7 +112,7 @@ class Integration:
     source: str = "default"  # "default" or "user"
     platform_overrides: tuple[tuple[str, IntegrationPlatformOverride], ...] = ()
     dedup_category: str | None = None
-    dedup_window_seconds: float | None = None
+    dedup_repeat_every_matches: int | None = None
 
     @staticmethod
     def _redirect_from_config(config: dict) -> str | None:
@@ -127,15 +126,14 @@ class Integration:
         return None
 
     @staticmethod
-    def _dedup_window_from_config(config: dict) -> float | None:
-        value = config.get("dedup_window_seconds")
+    def _dedup_repeat_every_matches_from_config(config: dict) -> int | None:
+        value = config.get("dedup_repeat_every_matches")
         if value in (None, ""):
             return None
         try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return 0.0
-        return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
+            return max(int(str(value)), -1)
+        except ValueError:
+            return -1
 
     @classmethod
     def _platform_overrides_from_config(cls, config: dict) -> tuple[tuple[str, IntegrationPlatformOverride], ...]:
@@ -220,7 +218,7 @@ class Integration:
             source="default",
             platform_overrides=cls._platform_overrides_from_config(config),
             dedup_category=config.get("dedup_category") or None,
-            dedup_window_seconds=cls._dedup_window_from_config(config),
+            dedup_repeat_every_matches=cls._dedup_repeat_every_matches_from_config(config),
         )
 
 
@@ -426,7 +424,7 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
                 name=fm.get("name", md_file.stem),
                 source="user",
                 dedup_category=fm.get("dedup_category") or None,
-                dedup_window_seconds=Integration._dedup_window_from_config(fm),
+                dedup_repeat_every_matches=Integration._dedup_repeat_every_matches_from_config(fm),
             )
             for warn in _validate_integration(intg, str(md_file)):
                 logger.warning(warn)
@@ -436,7 +434,12 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
         integrations.append(intg)
 
     # Sort by pattern specificity (most specific first) - FIX Bug 2
-    integrations.sort(key=lambda intg: _pattern_specificity(intg.patterns), reverse=True)
+    # For the same pattern a block goes before a warning, so a repository's rule
+    # file cannot weaken a built-in guard, and then a user rule before a default.
+    integrations.sort(
+        key=lambda intg: (_pattern_specificity(intg.patterns), intg.action != "warn", intg.source == "user"),
+        reverse=True,
+    )
 
     _integration_cache[cwd] = (current_mtimes, integrations)
     return integrations
@@ -504,11 +507,11 @@ def _validate_integration(intg: Integration, source: str) -> list[str]:
     """
     warnings = []
 
-    if intg.dedup_category and intg.dedup_window_seconds is not None and intg.dedup_window_seconds <= 0:
+    if intg.dedup_category and intg.dedup_repeat_every_matches is not None and intg.dedup_repeat_every_matches < 0:
         warnings.append(
-            f"[{source}] dedup_window_seconds must be a finite number greater "
-            "than 0; temporal suppression is disabled for this integration. "
-            "Pass positive seconds or omit the field for the configured default."
+            f"[{source}] dedup_repeat_every_matches must be a whole number, 0 or "
+            "greater; this integration's warning shows every time. "
+            "Pass a count (0 = never show) or omit the field for the configured default."
         )
 
     # Check for overly broad patterns

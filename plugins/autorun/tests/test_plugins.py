@@ -614,6 +614,28 @@ class TestReloadCommand:
         assert "Reloaded" in result
         assert "integrations" in result
 
+    def test_reload_rereads_the_settings_file(self, tmp_path, monkeypatch):
+        from autorun.config import CONFIG
+
+        monkeypatch.setenv("AUTORUN_HOME", str(tmp_path))
+        key = "message_dedup_repeat_every_matches"
+        before, settings = dict(CONFIG), tmp_path / "autorun.config.json"
+        reload = lambda: app.command_handlers["/ar:reload"](  # noqa: E731
+            EventContext(session_id="test", event="UserPromptSubmit", prompt="/ar:reload"))
+        try:
+            settings.write_text('{"message_dedup_repeat_every_matches": 7}')
+            assert "your settings" in reload() and CONFIG[key] == 7
+            # A typo must not drop the user's settings, their own guards included.
+            settings.write_text('{"message_dedup_repeat_every_matches": 9')
+            reply = reload()
+            assert str(settings) in reply and "stay in use" in reply and CONFIG[key] == 7
+            settings.unlink()
+            reload()
+            assert CONFIG[key] == 50, "a removed setting returns to its default"
+        finally:
+            CONFIG.clear()
+            CONFIG.update(before)
+
     def test_reload_clears_cache(self):
         """Reload should clear integration cache."""
         from autorun.integrations import load_all_integrations
@@ -685,10 +707,8 @@ class TestCheckBlockedCommandsIntegration:
 
         result = plugins.check_blocked_commands(ctx)
 
-        # action: warn returns allow response with message
-        if result is not None:
-            # Should be allow, not deny
-            assert result.get("permissionDecision") == "allow" or "allow" in str(result)
+        assert "Git commit reminder" in result["systemMessage"]
+        assert "permissionDecision" not in str(result), "a warning is not an approval"
 
     def test_codex_rtk_wrapped_git_push_is_blocked(self):
         """Codex Bash payloads must block wrapped pushes before the network call."""
@@ -966,10 +986,8 @@ class TestWhenPredicateIntegration:
 
         # The "git checkout ." integration is skipped (when=False)
         # But "git" integration still matches with action: warn
-        # So result is allow (not deny), not None
-        if result is not None:
-            # Should be allow, not deny
-            assert result.get("hookSpecificOutput", {}).get("permissionDecision") == "allow"
+        # So the command goes on with that message
+        assert "Git commit reminder" in result["systemMessage"] and "permissionDecision" not in str(result)
 
 
 # ============================================================================

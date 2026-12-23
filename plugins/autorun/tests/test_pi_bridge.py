@@ -64,12 +64,12 @@ def test_pi_fixture_runtime_prefers_bun_and_keeps_node_as_fallback():
 
 @pytest.mark.parametrize("cli_type", ["pi", "prime"])
 @pytest.mark.parametrize("degraded", [True, False])
-def test_tool_allow_delivers_only_degraded_notices(tmp_path, cli_type, degraded):
+def test_tool_allow_delivers_a_degraded_notice_as_a_message_and_a_warning_in_the_tool_result(tmp_path, cli_type, degraded):
     from autorun import client
     from autorun.platforms import PLATFORMS
     response = (client.degraded_tool_response({"hook_event_name": "PreToolUse", "tool_name": "read"}, cli_type, "daemon_response_timeout")
                 if degraded else PLATFORMS[cli_type].hook_protocol.pretool_response("allow", "healthy hint", "PreToolUse"))
-    result, _ = _run_pi_adapter_driver(tmp_path, [response], '''
+    result, _ = _run_pi_adapter_driver(tmp_path, [response, {}], '''
 import extension from "__EXTENSION__";
 const handlers = new Map(), messages = [];
 const pi = {registerCommand() {}, registerTool() {}, on(name, callback) { handlers.set(name, callback); },
@@ -77,11 +77,15 @@ const pi = {registerCommand() {}, registerTool() {}, on(name, callback) { handle
 extension(pi);
 const ctx = {cwd: "/sandbox", sessionManager: { getSessionId: () => "notice-session", getSessionFile: () => undefined,
   buildSessionContext: () => ({messages: []}) }};
-const result = await handlers.get("tool_call")({toolName: "read", input: {}}, ctx);
-console.log(JSON.stringify({result: result ?? null, messages}));
+const result = await handlers.get("tool_call")({toolName: "read", toolCallId: "c1", input: {}}, ctx);
+const after = await handlers.get("tool_result")({toolName: "read", toolCallId: "c1", input: {},
+  content: [{type: "text", text: "contents"}], isError: false}, ctx);
+console.log(JSON.stringify({result: result ?? null, messages, after: after ?? null}));
 ''', cli_type=cli_type)
     assert result["result"] is None
     assert len(result["messages"]) == int(degraded)
+    texts = [part["text"] for part in (result["after"] or {}).get("content", [])]
+    assert texts == ([] if degraded else ["contents", "healthy hint"])
     if degraded:
         delivered = result["messages"][0]
         from autorun.platforms import format_commands_for_cli
@@ -903,7 +907,7 @@ def test_pi_callbacks_preserve_transcript_and_tool_result_fields(tmp_path):
     result, frames = _run_pi_adapter_driver(
         tmp_path,
         [
-            {"systemMessage": "prompt context"},
+            {"systemMessage": "prompt context", "hookSpecificOutput": {"additionalContext": "prompt context"}},
             {"systemMessage": "tool context"},
             {"decision": "block", "reason": "continue"},
         ],

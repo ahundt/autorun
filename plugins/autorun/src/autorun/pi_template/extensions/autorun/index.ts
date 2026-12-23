@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { createRequire } from "node:module";
 import { isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { autorunDisabled, createDaemonBridge, degradedNotice, denialReason, responseMessage } from "./daemon-client.mjs";
+import { allowNotice, autorunDisabled, createDaemonBridge, denialReason, isDegraded, responseMessage } from "./daemon-client.mjs";
 
 const TASK_STATUSES = ["pending", "in_progress", "completed", "deleted"];
 const TASK_ID_SCHEMA = {
@@ -509,10 +509,18 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
       prompt: event.prompt,
       prompt_author: promptAuthor,
     });
-    const content = responseMessage(response);
+    const content = response?.hookSpecificOutput?.additionalContext;
+    const forUser = response?.systemMessage;
+    if (typeof forUser === "string" && forUser && forUser !== content) {
+      // For the user alone. A headless run's stdout is its answer, so not there.
+      if (ctx.mode === "print" || ctx.mode === "json") process.stderr.write(forUser + "\n");
+      else ctx.ui?.notify(forUser, "warning");
+    }
     if (!content) return undefined;
     return { message: { customType: "autorun", content, display: true } };
   });
+
+  const toolNotices = new Map<string, string>();
 
   pi.on("tool_call", async (event, ctx) => {
     const response = await bridge.askToolGate({
@@ -522,8 +530,10 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
     });
     const reason = denialReason(response);
     if (reason) return { block: true, reason };
-    const notice = degradedNotice(response);
-    if (notice) {
+    const notice = allowNotice(response);
+    // The model reads a warning with this call's own result (tool_result).
+    if (notice && !isDegraded(notice)) toolNotices.set(event.toolCallId, notice);
+    else if (notice) {
       try {
         pi.sendMessage(
           { customType: "autorun-degraded", content: notice, display: true },
@@ -552,7 +562,8 @@ export default function autorunPiExtension(pi: ExtensionAPI) {
         usage: event.usage,
       },
     });
-    const content = responseMessage(response);
+    const content = [toolNotices.get(event.toolCallId), responseMessage(response)].filter(Boolean).join("\n\n");
+    toolNotices.delete(event.toolCallId);
     const taskSnapshot = response?._autorun_bridge?.task_snapshot;
     const taskSnapshots = response?._autorun_bridge?.task_snapshots;
     const confirmedSnapshots = Array.isArray(taskSnapshots) ? taskSnapshots : [];

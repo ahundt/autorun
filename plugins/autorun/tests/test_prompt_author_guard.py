@@ -245,6 +245,8 @@ GUARDED = (
     "clear --global",
     "file allow",
     "cache on",
+    "git-commit-reminder off",
+    "reload",
     "task ignore 1",
     "task pause discussing the plan",
 )

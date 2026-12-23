@@ -66,9 +66,12 @@ export function responseMessage(response) {
   );
 }
 
-export function degradedNotice(response) {
-  const message = responseMessage(response);
-  return !denialReason(response) && message.includes("[AR_EVENT_V1:degraded_decision]") ? message : "";
+export function allowNotice(response) {
+  return denialReason(response) ? "" : responseMessage(response);
+}
+
+export function isDegraded(notice) {
+  return notice.includes("[AR_EVENT_V1:degraded_decision]");
 }
 
 // Data derived from config.DEFAULT_INTEGRATIONS, pinned by test_review_bridge_screen_data_pinned.

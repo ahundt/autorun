@@ -702,7 +702,7 @@ class TestEventContext:
 
     def test_respond_deny(self):
         """A prompt denial rejects the prompt on Claude and Pi (whose extension
-        enforces it at Pi's `input` event) and stays feedback on OpenCode."""
+        enforces it at Pi's `input` event) and on OpenCode, whose plugin throws."""
         ctx = EventContext(session_id="test", event="UserPromptSubmit")
         response = ctx.respond("deny", "Blocked")
 
@@ -716,9 +716,9 @@ class TestEventContext:
         assert held["continue"] is True
         assert held["decision"] == "block"
 
-        feedback = EventContext(session_id="test", event="UserPromptSubmit", cli_type="opencode").respond("deny", "Blocked")
-        assert feedback["continue"] is True
-        assert feedback["decision"] == "approve"
+        stopped = EventContext(session_id="test", event="UserPromptSubmit", cli_type="opencode").respond("deny", "Blocked")
+        assert stopped["continue"] is True
+        assert stopped["decision"] == "block"
 
     def test_respond_pretooluse(self):
         """respond for PreToolUse should include hookSpecificOutput."""

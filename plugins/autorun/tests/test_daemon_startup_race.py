@@ -549,7 +549,7 @@ class TestNoRegressions:
         assert not spawned, "a daemon that answered the connect was replaced"
         output = capsys.readouterr().out
         response = json.loads(output)
-        assert response["hookSpecificOutput"]["permissionDecision"] == "allow"
+        assert "permissionDecision" not in response["hookSpecificOutput"]
         assert "[AR_EVENT_V1:degraded_decision]" in output
         assert "failed to start" not in output, output
 

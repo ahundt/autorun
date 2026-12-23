@@ -2021,10 +2021,9 @@ def recover_unexported_plans(ctx: EventContext) -> Optional[Dict]:
             if rejected_msgs:
                 parts.append("Not accepted: " + "; ".join(rejected_msgs))
             msg = f"📋 Recovered {recovered_count} plan(s): " + "; ".join(parts)
-            # PATHWAY 4 (SessionStart): ctx.respond() adds required schema fields
-            # (stopReason, suppressOutput) and applies schema validation via
-            # validate_hook_response(). systemMessage is always human-visible for SessionStart.
-            return ctx.respond("allow", msg)
+            # Queued, not returned: a response here ends the SessionStart chain
+            # before the task resume handler runs.
+            ctx.add_chain_notification(msg, channel="human")
 
     except SessionTimeoutError as e:
         logger.warning(f"SessionStart plan recovery timeout: {e}")

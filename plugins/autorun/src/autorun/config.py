@@ -177,7 +177,9 @@ _PUBLISH_ALLOW_HINT = (
     "restart the daemon (autorun --restart-daemon)."
 )
 
-MESSAGE_DEDUP_DEFAULT_WINDOW_SECONDS = 3.0
+#: A count, not seconds: models differ several-fold in tool calls per minute.
+#: At 50, the git reminder shows less than once per 100 tool calls.
+MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES = 50
 MESSAGE_DEDUP_DEFAULT_ENTRY_CAP = 128
 
 #: The instant the hook wrapper will stop waiting, as epoch seconds. The
@@ -508,7 +510,7 @@ DEFAULT_INTEGRATIONS = {
     "git": {
         "action": "warn",
         "dedup_category": "integration_warning",
-        "suggestion": "Git commit rules: 1) Concrete terms (specific file paths, exact error messages) 2) No vague language ('improve', 'enhance', 'update') 3) Include technical details (line numbers, function names, test results) 4) Reference specific sources when making claims 5) No transient internal AI session details (plan phases, task IDs, CI run numbers, session references)",
+        "suggestion": "Git commit reminder: 1) Concrete terms (specific file paths, exact error messages) 2) No vague language ('improve', 'enhance', 'update') 3) Include technical details (line numbers, function names, test results) 4) Reference specific sources when making claims 5) No transient internal AI session details (plan phases, task IDs, CI run numbers, session references). Stop this reminder: /ar:git-commit-reminder off. Show it every 200 git commands: /ar:git-commit-reminder 200",
     },
     # ─── Version bumps require explicit user consent ──────────────────────────
     # Cross-backend (claude/codex/gemini). One bash guard for version-bump CLIs
@@ -798,13 +800,15 @@ def screened_guard(command: str) -> tuple[str, str] | None:
 
 # Configuration - Three-stage completion system with clear instruction/confirmation naming
 CONFIG = {
-    # Temporal suppression is opt-in per message category. It applies only to
-    # byte-identical informational output from concurrent hook invocations;
+    # The repeat limit is opt-in per message category. An unchanged
+    # informational message shows once per session, then on every
+    # `message_dedup_repeat_every_matches`-th recurrence and after a compaction (0
+    # never shows it, 1 always does);
     # safety decisions, state transitions, failures, command replies, and Stop
-    # generations are never eligible. Claims use session-state transactions,
-    # expire on access, and stay bounded without a cleanup thread.
+    # generations are never eligible. Counts use session-state transactions
+    # and stay bounded without a cleanup thread.
     "message_dedup_enabled": True,
-    "message_dedup_window_seconds": MESSAGE_DEDUP_DEFAULT_WINDOW_SECONDS,
+    "message_dedup_repeat_every_matches": MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES,
     "message_dedup_max_entries_per_session": MESSAGE_DEDUP_DEFAULT_ENTRY_CAP,
     "message_dedup_categories": {
         "integration_warning": True,
@@ -1339,7 +1343,7 @@ After every step and substep you must say "Wait," and execute this sequential th
     # below and change nothing. "<name> <subcommand>" guards that subcommand
     # only. Prompt dispatch, the Codex transcript replay and the Skill-tool
     # denial all read this one list (core.AutorunApp.user_only_command).
-    "user_only_commands": ("ok", "no", "clear", "file", "cache", "task ignore", "task pause"),
+    "user_only_commands": ("ok", "no", "clear", "file", "cache", "git-commit-reminder", "reload", "task ignore", "task pause"),
     "user_only_command_refusal": "Only the user can run {command}. Ask them to type it.",
     # ─── Command Mappings ─────────────────────────────────────────────────────
     # Values are internal ids in plugins._INTERNAL_COMMANDS (case-sensitive);
@@ -1585,6 +1589,28 @@ def apply_user_config(target: dict) -> dict:
             continue
         target[key] = value
     return target
+
+
+def reload_user_config() -> str:
+    """Apply the user config file to the live CONFIG again; "" or what went wrong.
+
+    Starts from the declared defaults, so a key removed from the file returns
+    to its default. A file that does not parse changes nothing: read as empty,
+    it would drop the user's own guards without saying so. Values copied into
+    module constants when the daemon started still need a daemon restart.
+    """
+    import json
+
+    path = user_config_path()
+    try:
+        if not isinstance(json.loads(path.read_text(encoding="utf-8")), dict):
+            raise ValueError("it is not a JSON object")
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, RecursionError, MemoryError) as exc:
+        return f"{path} could not be read ({exc}); the settings already loaded stay in use."
+    CONFIG.update(apply_user_config(default_config()))
+    return ""
 
 
 # =============================================================================

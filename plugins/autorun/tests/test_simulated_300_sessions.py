@@ -628,7 +628,7 @@ async def test_connect_cannot_outlive_the_prepared_hook_deadline(tmp_path, monke
     with FileLock(str(restart_lock)):
         response = await client.forward_prepared_payload(payload, cli)
     elapsed = time.monotonic() - started
-    assert response["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert "permissionDecision" not in response["hookSpecificOutput"]
     assert elapsed < 0.5, f"connect ignored the 0.1s daemon wait budget: {elapsed:.3f}s"
     assert "degraded_decision" in json.dumps(response)
     assert client.DEGRADED_NOTICE in json.dumps(response), "active restart lost the degraded notice"

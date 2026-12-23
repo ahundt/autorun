@@ -492,7 +492,7 @@ def test_degraded_response_matches_healthy_protocol_and_delivery(monkeypatch, ca
             {"systemMessage": reason, "hookSpecificOutput": {"hookEventName": event, "decision": {"behavior": "allow"}}})
     else:
         ctx = core.EventContext(session_id="protocol-parity", event="PreToolUse", cli_type=platform.name)
-        expected = ctx.respond("deny" if denied else "allow", reason)
+        expected = ctx.deny(reason) if denied else ctx.notice(reason)
     assert response == expected
     assert verdict(response) == verdict(expected)
     for mode in ("auto", "always", "never"):
@@ -882,7 +882,7 @@ def test_non_shell_continues(platform, tool, failure):
 def test_policy(policy, denied, monkeypatch):
     monkeypatch.setenv("AUTORUN_OVERLOAD_POLICY", policy)
     response = client.degraded_tool_response({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rm -rf victim"}}, "claude", "daemon_unavailable_or_timeout")
-    assert (response["hookSpecificOutput"]["permissionDecision"] == "deny") == denied
+    assert (verdict(response) == "deny") == denied
 
 
 def test_local_check_never_connects_or_reads_state(monkeypatch):
@@ -943,7 +943,7 @@ def test_broken_predicate(monkeypatch, tool, denied):
     monkeypatch.setitem(integrations._WHEN_PREDICATES, "_sed_modifies_files", broken)
     response = client.degraded_tool_response({"hook_event_name": "PreToolUse", "tool_name": tool,
         "tool_input": {"command" if tool == "Bash" else "content": "sed -i s/a/b/ victim"}}, "claude", "daemon_response_timeout")
-    assert (response["hookSpecificOutput"]["permissionDecision"] == "deny") == denied
+    assert (verdict(response) == "deny") == denied
 
 
 @pytest.mark.parametrize("slow_guards", [False, True])
@@ -1025,11 +1025,14 @@ async def test_never_answering_daemon_cannot_deadlock_50_sessions(monkeypatch, s
 
 def recorded_git_allow(cli):
     """Literal healthy protocol snapshots; deliberately independent of product serializers."""
-    reason = ("Git commit rules: 1) Concrete terms (specific file paths, exact error messages) "
+    reason = ("Git commit reminder: 1) Concrete terms (specific file paths, exact error messages) "
         "2) No vague language ('improve', 'enhance', 'update') 3) Include technical details "
         "(line numbers, function names, test results) 4) Reference specific sources when "
         "making claims 5) No transient internal AI session details (plan phases, task IDs, "
-        "CI run numbers, session references)")
+        "CI run numbers, session references). Stop this reminder: "
+        "/ar:git-commit-reminder off. Show it every 200 git commands: /ar:git-commit-reminder 200")
+    from autorun.platforms import format_commands_for_cli
+    reason = format_commands_for_cli(reason, cli)
     event = {"gemini": "BeforeTool", "opencode": "tool.execute.before"}.get(cli, "PreToolUse")
     nested = {"hookEventName": event, "permissionDecision": "allow", "permissionDecisionReason": reason}
     if cli == "codex":
@@ -1037,7 +1040,10 @@ def recorded_git_allow(cli):
     if cli == "antigravity":
         return {"decision": "allow", "reason": reason}
     if cli == "qwen":
-        return {"hookSpecificOutput": nested}
+        return {"systemMessage": reason, "hookSpecificOutput": {**nested, "additionalContext": reason}}
+    if cli == "claude":  # no decision: an "allow" would skip Claude Code's own permission prompt
+        return {"continue": True, "stopReason": "", "suppressOutput": False, "systemMessage": reason,
+                "hookSpecificOutput": {"hookEventName": event, "additionalContext": reason}}
     response = {"decision": "allow" if cli == "gemini" else "approve", "reason": reason,
         "continue": True, "stopReason": "", "suppressOutput": False, "systemMessage": reason,
         "hookSpecificOutput": nested}
@@ -1081,7 +1087,7 @@ def test_each_policy_for_each_failure(event_code, policy, tool, command, monkeyp
     monkeypatch.setenv("AUTORUN_OVERLOAD_POLICY", policy)
     response = client.degraded_tool_response({"hook_event_name": "PreToolUse", "tool_name": tool,
                                              "tool_input": {"command": command}}, "claude", event_code)
-    denied = response["hookSpecificOutput"]["permissionDecision"] == "deny"
+    denied = verdict(response) == "deny"
     assert denied == (policy == "block" or (policy != "allow" and command.startswith("rm")))
     if policy == "allow":
         assert "without built-in destructive-command guards" in str(response)
@@ -1104,7 +1110,7 @@ def test_guard_budget_is_bounded_and_non_shell_never_runs_guards(monkeypatch):
     for tool, decision in [("Read", "allow"), ("Bash", "deny")]:
         response = client.degraded_tool_response({"hook_event_name": "PreToolUse", "tool_name": tool,
             "tool_input": {"command": "rm -rf victim"}, client.DEADLINE_PAYLOAD_KEY: 1000.3}, "claude", "daemon_response_timeout")
-        assert response["hookSpecificOutput"]["permissionDecision"] == decision
+        assert verdict(response) == decision
         assert calls == ([] if tool == "Read" else [True, pytest.approx(0.275)])
 
 

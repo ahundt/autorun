@@ -57,6 +57,8 @@ from .command_docs import CommandEntry, command_help_inventory
 from .config import (
     CONFIG,
     BASH_TOOLS,
+    MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES,
+    reload_user_config,
     WRITE_TOOLS,
     FILE_TOOLS,
     PLAN_TOOLS,
@@ -96,7 +98,7 @@ from .integrations import (
     load_all_integrations,
 )
 from .platforms import is_shell_tool
-from .message_delivery import MessageDelivery, claim_message_delivery
+from .message_delivery import MessageDelivery, claim_message_delivery, forget_message_deliveries
 from .task_pause import (
     TaskPauseIdentityError,
     activate_task_pause,
@@ -912,6 +914,7 @@ _TRANSCRIPT_POLICY_COMMANDS = frozenset(
         "/ar:clear",
         "/ar:task",
         "/ar:tasks",
+        "/ar:git-commit-reminder",
     }
 )
 _TRANSCRIPT_POLICY_COMMAND_MARKERS_KEY = "processed_transcript_policy_commands"
@@ -1229,10 +1232,13 @@ def detach_opencode_server(ctx: EventContext) -> None:
 
 @app.command("/ar:reload")
 def handle_reload(ctx: EventContext) -> str:
-    """Force reload of integration files."""
+    """Read autorun.config.json and the rule files again."""
+    problem = reload_user_config()
     invalidate_caches()
     count = len(load_all_integrations(ctx.cwd))
-    return f"✅ Reloaded {count} integrations from Python defaults + user files"
+    if problem:
+        return f"⚠️ Reloaded {count} integrations, but not your settings: {problem}"
+    return f"✅ Reloaded {count} integrations and your settings. Timeouts and the daemon's memory and log limits change only after /ar:restart-daemon."
 
 
 def _command_segments(cmd: str, event_type: str) -> tuple[str, ...]:
@@ -1261,6 +1267,53 @@ def _hit_segments(
         hit = _match(segments[0], pattern, ptype, path=path) or _match(cmd, pattern, ptype, path=path)
         return segments if hit else ()
     return tuple(segment for segment in segments if _match(segment, pattern, ptype, path=path))
+
+
+_GIT_COMMIT_REMINDER_KEY = "git_commit_reminder_every_git_commands"
+
+
+def _git_commit_reminder_setting(ctx: EventContext) -> tuple[int | None, str]:
+    """(git commands per reminder, where it was set); 0 is off, None is unset."""
+    for session_id, scope in ((None, "this session"), ("__global__", "every session")):
+        value = ctx.state_get(_GIT_COMMIT_REMINDER_KEY, None, session_id=session_id)
+        if value is not None:
+            return value, scope
+    return None, "default"
+
+
+@app.command("/ar:git-commit-reminder")
+def handle_git_commit_reminder(ctx: EventContext) -> str:
+    """Show or set how often the git commit reminder appears: off, on or a count."""
+    words = _command_line_arguments(ctx).lower().split()
+    everywhere = "--global" in words
+    values = [word for word in words if word != "--global"]
+    command = format_command_for_cli("/ar:git-commit-reminder", ctx.cli_type)
+    configured = CONFIG.get("message_dedup_repeat_every_matches")
+    if type(configured) is not int or configured < 0:
+        configured = MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES
+    if values:
+        value = " ".join(values)
+        if value in ("on", "off"):
+            every = (configured or MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES) if value == "on" else 0
+        elif value.isascii() and value.isdigit() and int(value):
+            every = int(value)
+        else:
+            return (
+                f"❌ {command} takes off, on, or a count of 1 or greater, got {value!r}; "
+                "pass off to stop the reminder, or 200 to show it on every 200th git command."
+            )
+        if everywhere:
+            ctx.state_set(_GIT_COMMIT_REMINDER_KEY, every, session_id="__global__")
+        # A --global choice applies here too, so it drops this session's own.
+        ctx.state_set(_GIT_COMMIT_REMINDER_KEY, None if everywhere else every)
+    every, scope = _git_commit_reminder_setting(ctx)
+    if every is None:
+        every = configured
+    shown = f"every {every} git commands and after a compaction" if every > 1 else "every git command" if every else "off"
+    return (
+        f"Git commit reminder: {shown} ({scope}). Which git commands are blocked does not change.\n"
+        f"Change it: {command} off|on|<git commands between reminders>, with --global for every session"
+    )
 
 
 def _segment_grants(
@@ -1359,7 +1412,8 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
         - ALL matching rules have their messages collected (stacking).
         - Deduplication: same (pattern, decision) pair across tiers shows only once.
         - If ANY deny matches → final decision is deny; all deny msgs first, then warns.
-        - If ONLY warns match → final decision is allow with combined warning message.
+        - If ONLY warns match → the command goes on with the combined warning, and
+          the harness still asks the user where it normally would.
 
     Note on /ar:no and DEFAULT_INTEGRATIONS overlap:
       If a user runs /ar:no rm AND the default rm integration also fires, BOTH messages
@@ -1577,10 +1631,14 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
                                 warn_parts.append(msg)
                                 delivery = None
                                 if intg.dedup_category:
+                                    every = intg.dedup_repeat_every_matches
+                                    if intg.source == "default" and pattern == "git":
+                                        chosen, _ = _git_commit_reminder_setting(ctx)
+                                        every = every if chosen is None else chosen
                                     delivery = MessageDelivery(
                                         category=intg.dedup_category,
                                         identity=f"{intg.source}:{intg.name}:{pattern}",
-                                        window_seconds=intg.dedup_window_seconds,
+                                        repeat_every_matches=every,
                                         channels=("human", "ai"),
                                     )
                                 warn_deliveries.append(delivery)
@@ -1612,6 +1670,16 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
                 _prepend_transcript_policy_notice(transcript_policy_notice, _allowed_notice(claimed)) or None
             )
 
+    # Each classified warning is claimed on its own, so one shown recently stays
+    # quiet beside a denial, another warning or a grant notice. Denials and
+    # unclassified warnings always show.
+    warned = bool(warn_parts)
+    warn_parts = [
+        msg
+        for msg, delivery in zip(warn_parts, warn_deliveries)
+        if delivery is None or claim_message_delivery(ctx, delivery, msg)
+    ]
+
     # Apply deny-wins: combine all messages, deny takes precedence over warn
     if deny_parts or warn_parts:
         combined = "\n\n".join(p for p in (deny_parts + warn_parts) if p)
@@ -1634,34 +1702,11 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
         )
         if deny_parts:
             return ctx.deny(combined)
-        else:
-            # Temporal suppression is explicit and all-or-nothing for a
-            # combined response. One unclassified warning or transcript policy
-            # notice makes the whole message non-deduplicable.
-            eligible = (
-                not transcript_policy_notice
-                and len(warn_deliveries) == len(warn_parts)
-                and warn_deliveries
-                and all(delivery is not None for delivery in warn_deliveries)
-            )
-            if eligible:
-                categories = {delivery.category for delivery in warn_deliveries}
-                windows = {delivery.window_seconds for delivery in warn_deliveries}
-                if len(categories) == 1 and len(windows) == 1:
-                    delivery = MessageDelivery(
-                        category=next(iter(categories)),
-                        identity="|".join(sorted(item.identity for item in warn_deliveries)),
-                        window_seconds=next(iter(windows)),
-                        channels=("human", "ai"),
-                    )
-                    if not claim_message_delivery(ctx, delivery, combined):
-                        return ctx.allow()
-            return ctx.respond("allow", combined)
+        return ctx.allow(combined) if claimed_waivers else ctx.notice(combined)
 
-    if transcript_policy_notice:
-        return ctx.respond("allow", transcript_policy_notice)
-
-    return ctx.allow() if claimed_waivers else None
+    if claimed_waivers:
+        return ctx.allow(transcript_policy_notice or "")
+    return ctx.notice(transcript_policy_notice or "") if transcript_policy_notice or warned else None
 
 
 # ============================================================================
@@ -2583,12 +2628,14 @@ def enforce_task_staleness(ctx: EventContext) -> Optional[Dict]:
     if reminder_count <= 1:
         # First offense: WARN — allow the tool but inject context-aware reminder
         # via reason + systemMessage (core.py:960-962 PATHWAY 1 allow path)
+        # A resumed session or a new plan arms this before any threshold is crossed (0).
+        overdue = f"{threshold}+ tool calls without a task update" if threshold else "your task list needs an update"
         warn_msg = (
-            f"TASK UPDATE WARNING -- {threshold}+ tool calls without a task update. "
+            f"TASK UPDATE WARNING -- {overdue}. "
             "Your next action after this must be a Task tool. " + instructions + " "
             "If you do not comply, your next non-Task tool call will be blocked." + agent_context
         )
-        return ctx.allow(warn_msg)
+        return ctx.notice(warn_msg)
     else:
         # Second+ offense: DENY — block the tool, AI must call a Task tool first.
         # deny(reason) creates a durable transcript event the AI cannot ignore.
@@ -2911,6 +2958,10 @@ def _cache_ok_sends_held_prompt(ctx: EventContext, tail: str) -> "str | CommandR
     if [w.lower() for w in words[:1]] == ["ok"]:
         from .cache_guard import CacheGuard
 
+        try:
+            parse_scope_args(" ".join(words[1:]) or None)
+        except ValueError:
+            return _run_cache_command(ctx, tail)  # says what is wrong; the prompt stays held
         held = CacheGuard.from_ctx(ctx).take_held_prompt(ctx)
         if held is not None:
             if len(words) > 1:
@@ -3404,6 +3455,7 @@ def cache_guard_on_precompact(ctx: EventContext) -> Optional[Dict]:
 @app.on("PostCompact")
 def cache_guard_on_postcompact(ctx: EventContext) -> None:
     _cache_guard_invalidate(ctx, "PostCompact")
+    forget_message_deliveries(ctx)
     return None
 
 
@@ -3411,6 +3463,7 @@ def cache_guard_on_postcompact(ctx: EventContext) -> None:
 def cache_guard_on_precompress(ctx: EventContext) -> None:
     # Gemini CLI equivalent of PreCompact (advisory — cannot block).
     _cache_guard_invalidate(ctx, "PreCompress")
+    forget_message_deliveries(ctx)
     return None
 
 

@@ -109,29 +109,29 @@ class TestIntegrationDataclass:
         assert intg.conditions == ()
         assert intg.enabled is True
         assert intg.dedup_category is None
-        assert intg.dedup_window_seconds is None
+        assert intg.dedup_repeat_every_matches is None
 
-    def test_from_dict_temporal_dedup_policy(self):
+    def test_from_dict_repeat_limit(self):
         intg = Integration.from_dict(
             "git",
             {
                 "action": "warn",
                 "suggestion": "Git rules",
                 "dedup_category": "integration_warning",
-                "dedup_window_seconds": 2.5,
+                "dedup_repeat_every_matches": "20",
             },
         )
 
         assert intg.dedup_category == "integration_warning"
-        assert intg.dedup_window_seconds == 2.5
+        assert intg.dedup_repeat_every_matches == 20
 
     @pytest.mark.parametrize(
-        "invalid_window",
-        [0, -1, float("inf"), float("-inf"), float("nan"), "not-seconds"],
+        "invalid_count",
+        [-1, 2.5, float("inf"), float("nan"), "not-a-count"],
     )
-    def test_invalid_temporal_dedup_window_disables_suppression(
+    def test_invalid_repeat_count_shows_every_warning(
         self,
-        invalid_window,
+        invalid_count,
     ):
         intg = Integration.from_dict(
             "git",
@@ -139,11 +139,11 @@ class TestIntegrationDataclass:
                 "action": "warn",
                 "suggestion": "Git rules",
                 "dedup_category": "integration_warning",
-                "dedup_window_seconds": invalid_window,
+                "dedup_repeat_every_matches": invalid_count,
             },
         )
 
-        assert intg.dedup_window_seconds == 0.0
+        assert intg.dedup_repeat_every_matches == -1
 
 
 class TestExtractFrontmatter:

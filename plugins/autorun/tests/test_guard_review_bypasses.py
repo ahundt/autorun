@@ -1102,6 +1102,11 @@ def test_degraded_screen_preserves_entire_review_corpus(capsys):
     """
     from autorun import client
     from autorun.config import critical_guard_tokens, needs_full_guard_check
+    # Another test parses some of these with an environment variable set, and the
+    # parse is cached by command text alone.
+    for cached in vars(cd).values():
+        if hasattr(cached, "cache_clear"):
+            cached.cache_clear()
     exceptions = []
     for command in sorted(_REVIEW_COMMAND_CORPUS):
         payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
@@ -1112,6 +1117,6 @@ def test_degraded_screen_preserves_entire_review_corpus(capsys):
             assert needs_full_guard_check(command), command
         elif not needs_full_guard_check(command):
             response = client.degraded_tool_response(payload, "claude", "daemon_response_timeout")
-            assert response["hookSpecificOutput"]["permissionDecision"] == "allow", command
+            assert "permissionDecision" not in response["hookSpecificOutput"], command
     with capsys.disabled():
         print("LITERAL_SCREEN_EXCEPTIONS=" + json.dumps(exceptions))

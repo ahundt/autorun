@@ -557,6 +557,10 @@ def _positive_seconds(value: object, default: float) -> float:
     return seconds if math.isfinite(seconds) and seconds > 0 else default
 
 
+def _waiting_text(waiting: list[str]) -> str:
+    return "Not blocking this Stop:\n" + "\n".join(waiting)
+
+
 @dataclass
 class TaskLifecycleConfig:
     """Task lifecycle configuration (follows PlanExportConfig pattern)."""
@@ -594,12 +598,10 @@ class TaskLifecycleConfig:
                     data.get("hook_state_lock_timeout_seconds"),
                     cls.hook_state_lock_timeout_seconds,
                 )
-                pause_ttl = data.get(
-                    "task_pause_default_ttl_seconds",
+                data["task_pause_default_ttl_seconds"] = _positive_seconds(
+                    data.get("task_pause_default_ttl_seconds"),
                     cls.task_pause_default_ttl_seconds,
                 )
-                if isinstance(pause_ttl, bool) or not isinstance(pause_ttl, (int, float)) or not math.isfinite(pause_ttl) or pause_ttl <= 0:
-                    raise TypeError(f"task_pause_default_ttl_seconds must be a finite number greater than 0, got {pause_ttl!r}; pass positive seconds")
                 return cls(**{k: v for k, v in data.items() if hasattr(cls, k)})
             except (ValueError, TypeError):
                 pass
@@ -3522,6 +3524,51 @@ class TaskLifecycle:
         tasks, _metadata, unknown = self._open_task_snapshot()
         return self._stop_view(tasks, unknown)[1]
 
+    def _stop_block_text(self, ctx: EventContext, actionable: list[tuple[Dict, str]], waiting: list[str], notes: Iterable[str] = ()) -> str:
+        """The message of a blocked Stop, for the tasks given."""
+        max_tasks = self.config.max_resume_tasks
+        total = len(actionable)
+        task_lines = []
+        for task, note in actionable[:max_tasks]:
+            status = task["status"]
+            status_icon = {
+                "in_progress": "🔄",
+                "pending": "⏸️",
+                "delegation-returned": "📥",
+            }.get(status, "❓")
+            if status not in STATUS_POLICY:
+                # Written by a newer build: it blocks (fail closed), so say why.
+                status_icon += f" unknown status {status!r}: update this task, or install the release that wrote it"
+            if note:
+                status_icon += f" {note}"
+            task_lines.append(f"{len(task_lines) + 1}. #{task['id']}: {task.get('subject', '')} ({status_icon})")
+
+        task_status = format_command_for_cli("/ar:task status", ctx.cli_type)
+        overflow = f" [... and {total - max_tasks} more: {task_status} lists them]" if total > max_tasks else ""
+        injection = (
+            f"🛑 CANNOT STOP — incomplete tasks: {' '.join(task_lines)}{overflow}\n"
+            f"{_task_actions_fragment(_task_cli_hint(ctx), staleness_reminders_disabled=not ctx.task_staleness_enabled)}"
+            f"7. {_stale_escape_sentence(_task_cli_hint(ctx), marker=_stale_clear_marker_example())}\n"
+        )
+
+        returned_tasks = [task for task, _note in actionable if task.get("status") == "delegation-returned"]
+        if returned_tasks:
+            task_ignore = format_command_for_cli("/ar:task ignore <id>", ctx.cli_type)
+            injection += (
+                "Delegation returned (📥): critically assess each returned "
+                "task's results — subagents make mistakes — and verify before "
+                'accepting. Then TaskUpdate(status="completed") with the '
+                "evidence, or re-delegate by printing the delegation marker "
+                f"again, or ignore it with {task_ignore} if no longer needed: "
+                + _task_refs(task["id"] for task in returned_tasks[:max_tasks])
+                + "\n"
+            )
+        for note in notes:
+            injection += note + "\n"
+        if waiting:
+            injection += _waiting_text(waiting) + "\n"
+        return injection
+
     def _stop_decision(self, ctx: EventContext) -> Optional[Dict]:
         """The Stop gate proper: block on actionable tasks, list the waiting ones.
 
@@ -3565,14 +3612,12 @@ class TaskLifecycle:
         if recorded("the end of a delegation", lambda: self._settle_delegations(ctx, tasks), False):
             tasks, metadata, unknown = self._open_task_snapshot()
         actionable, waiting = self._stop_view(tasks, unknown)
-        waiting_text = "Not blocking this Stop:\n" + "\n".join(waiting) if waiting else ""
 
         if not actionable:
             if not _stop_sequence_is_reset(metadata):
                 recorded("the Stop loop guard's restart", lambda: self.atomic_update_metadata(_reset_stop_block_sequence), None)
-            for note in [*notes, waiting_text]:
-                if note:
-                    ctx.add_chain_notification(note, channel="both")
+            for note in [*notes, *([_waiting_text(waiting)] if waiting else [])]:
+                ctx.add_chain_notification(note, channel="both")
             return None
 
         computed: dict = {}
@@ -3600,46 +3645,7 @@ class TaskLifecycle:
                 ctx.add_chain_notification(message, channel="both")
             return None
 
-        max_tasks = self.config.max_resume_tasks
-        task_lines = []
-        for task, note in actionable[:max_tasks]:
-            status = task["status"]
-            status_icon = {
-                "in_progress": "🔄",
-                "pending": "⏸️",
-                "delegation-returned": "📥",
-            }.get(status, "❓")
-            if status not in STATUS_POLICY:
-                # Written by a newer build: it blocks (fail closed), so say why.
-                status_icon += f" unknown status {status!r}: update this task, or install the release that wrote it"
-            if note:
-                status_icon += f" {note}"
-            task_lines.append(f"{len(task_lines) + 1}. #{task['id']}: {task.get('subject', '')} ({status_icon})")
-
-        task_status = format_command_for_cli("/ar:task status", ctx.cli_type)
-        overflow = f" [... and {total - max_tasks} more: {task_status} lists them]" if total > max_tasks else ""
-        injection = (
-            f"🛑 CANNOT STOP — incomplete tasks: {' '.join(task_lines)}{overflow}\n"
-            f"{_task_actions_fragment(_task_cli_hint(ctx), staleness_reminders_disabled=not ctx.task_staleness_enabled)}"
-            f"7. {_stale_escape_sentence(_task_cli_hint(ctx), marker=_stale_clear_marker_example())}\n"
-        )
-
-        returned_tasks = [task for task, _note in actionable if task.get("status") == "delegation-returned"]
-        if returned_tasks:
-            task_ignore = format_command_for_cli("/ar:task ignore <id>", ctx.cli_type)
-            injection += (
-                "Delegation returned (📥): critically assess each returned "
-                "task's results — subagents make mistakes — and verify before "
-                'accepting. Then TaskUpdate(status="completed") with the '
-                "evidence, or re-delegate by printing the delegation marker "
-                f"again, or ignore it with {task_ignore} if no longer needed: "
-                + _task_refs(task["id"] for task in returned_tasks[:max_tasks])
-                + "\n"
-            )
-        for note in notes:
-            injection += note + "\n"
-        if waiting_text:
-            injection += waiting_text + "\n"
+        injection = self._stop_block_text(ctx, actionable, waiting, notes)
 
         # Block count is diagnostic only, not shown to the agent.
         self.log_event("STOP_WARNING", "session", f"Block #{block_count}: {total} incomplete tasks", "blocked")
@@ -5090,13 +5096,13 @@ def register_hooks(app_instance) -> None:
         # entries where it had four. Re-read before speaking.
         #
         # This does not weaken the gate. Stop itself still blocks on the live set
-        # (handle_stop), and while anything remains blocking the text is
-        # delivered unchanged, override actions included. It only suppresses a
-        # message whose own subject is already resolved. The every-generation
-        # re-delivery that prevents "infinite non-overridable stop failure" is
-        # untouched: that guarantees a NEW block always re-delivers, not that a
-        # satisfied one keeps echoing.
-        if not manager.get_incomplete_tasks(exclude_blocking=True):
+        # (handle_stop), and every new block re-delivers. When the tasks changed
+        # since the block, the text is written again from the live set, so a
+        # finished task is never named as unfinished; the block's one-off notes
+        # were already shown at Stop.
+        tasks, _metadata, unknown = manager._open_task_snapshot()
+        actionable, waiting = manager._stop_view(tasks, unknown)
+        if not actionable:
             manager.log_event(
                 "STOP_REPLAY_DROPPED",
                 "session",
@@ -5104,6 +5110,9 @@ def register_hooks(app_instance) -> None:
                 "skipped",
             )
             return None
+        current = manager._stop_block_text(ctx, actionable, waiting)
+        if current.partition("\n")[0] != injection.partition("\n")[0]:
+            injection = current
 
         claimed = False
 

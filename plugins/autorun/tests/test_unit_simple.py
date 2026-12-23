@@ -1565,9 +1565,9 @@ def test_enforce_staleness_warn_on_first_offense():
     )
     result = plugins.app.dispatch(ctx)
     assert result is not None, "enforce_task_staleness should return a response"
-    perm = result.get("hookSpecificOutput", {}).get("permissionDecision", "")
-    assert perm == "allow", f"First offense should ALLOW (warn). Got: {perm}. enforce_task_staleness should return ctx.allow(warning) when reminder_count<=1."
-    reason = result.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    # A warning goes out with no decision, so the harness still asks the user where it would.
+    assert "permissionDecision" not in result["hookSpecificOutput"]
+    reason = result.get("hookSpecificOutput", {}).get("additionalContext", "")
     assert "WARNING" in reason, f"Warning message should contain WARNING. Got: {reason!r}"
     # Flag should be cleared (one-shot)
     assert ctx.task_staleness_enforce_next is False
@@ -1882,7 +1882,7 @@ def test_enforce_staleness_full_lifecycle():
     if result1:
         perm1 = result1.get("hookSpecificOutput", {}).get("permissionDecision", "")
         # May be allow or deny depending on counter offset — just verify it fires
-        assert perm1 in ("allow", "deny"), f"Should be allow or deny, got: {perm1}"
+        assert perm1 == "deny" or "WARNING" in str(result1), f"Should warn or deny, got: {result1}"
 
     # Step 3: cross threshold again
     for _ in range(3):
@@ -2025,9 +2025,9 @@ def test_enforce_warn_context_aware_planning():
     ctx.plan_awaiting_planning_tasks = True
     result = plugins.app.dispatch(ctx)
     assert result is not None
-    perm = result.get("hookSpecificOutput", {}).get("permissionDecision", "")
-    assert perm == "allow"
-    reason = result.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    # A warning goes out with no decision, so the harness still asks the user where it would.
+    assert "permissionDecision" not in result["hookSpecificOutput"]
+    reason = result.get("hookSpecificOutput", {}).get("additionalContext", "")
     assert "[PLANNING]" in reason, f"Planning warn should include [PLANNING] prefix. Got: {reason!r}"
     assert "addBlockedBy" in reason, f"Planning warn should include dependency wiring. Got: {reason!r}"
 
@@ -2043,9 +2043,9 @@ def test_enforce_warn_context_aware_execution():
     ctx.plan_awaiting_execution_tasks = True
     result = plugins.app.dispatch(ctx)
     assert result is not None
-    perm = result.get("hookSpecificOutput", {}).get("permissionDecision", "")
-    assert perm == "allow"
-    reason = result.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    # A warning goes out with no decision, so the harness still asks the user where it would.
+    assert "permissionDecision" not in result["hookSpecificOutput"]
+    reason = result.get("hookSpecificOutput", {}).get("additionalContext", "")
     assert "[TDD]" in reason, f"Execution warn should include [TDD] prefix. Got: {reason!r}"
     assert "[EXEC]" in reason, f"Execution warn should include [EXEC] prefix. Got: {reason!r}"
 

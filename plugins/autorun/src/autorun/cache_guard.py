@@ -269,7 +269,7 @@ _THRESHOLD_KEY = "cache/threshold"
 
 @dataclass
 class CacheGuardConfig:
-    """Decision thresholds. None = axis disabled (fail-open). Mutable for _cmd_set setattr."""
+    """Decision thresholds. None = axis disabled (fail-open)."""
     cache_hit_ratio_min:   float | None = None
     cache_read_tokens_min: int   | None = None
     cache_age_max_seconds: float | None = None
@@ -315,6 +315,18 @@ class CacheGuardConfig:
         data = {k: v for k, v in dataclasses.asdict(self).items() if v is not None}
         with session_state(session_id) as st:
             st[_THRESHOLD_KEY] = data
+
+    @staticmethod
+    def set_one(session_id: str, name: str, value: "float | None") -> None:
+        """Store one threshold for one scope and leave its others as they are.
+
+        Saving a loaded config here copied every global threshold into the
+        session, which then ignored later global changes.
+        """
+        with session_state(session_id) as st:
+            stored = st.get(_THRESHOLD_KEY)
+            kept = {k: v for k, v in stored.items() if k != name} if isinstance(stored, dict) else {}
+            st[_THRESHOLD_KEY] = kept if value is None else {**kept, name: value}
 
 
 @dataclass
@@ -1272,7 +1284,6 @@ def _cmd_set(rest: list, session_id: str) -> str:
     if len(rest) < 2:
         return f"ar:cache set: usage `/ar:cache set <key> <value>`. Keys: {keys}"
     axis, value = rest[0].lower(), rest[1]
-    cfg = CacheGuardConfig.load(session_id)
     if axis == _EXPIRED_MIN_TOKENS_KEY:
         try:
             floor = parse_quantity(value, expect="tokens")
@@ -1280,8 +1291,7 @@ def _cmd_set(rest: list, session_id: str) -> str:
             return f"ar:cache set {axis}: {e}"
         if floor is PERMANENT:
             return f"ar:cache set {axis}: takes a token count such as 0, 100k or 200k."
-        cfg.expired_min_tokens = int(floor)
-        cfg.save(session_id)
+        CacheGuardConfig.set_one(session_id, "expired_min_tokens", int(floor))
         return f"ar:cache threshold updated: {axis} = {value}"
     ax = _AXES_SET_MAP.get(axis)
     if ax is None:
@@ -1295,8 +1305,7 @@ def _cmd_set(rest: list, session_id: str) -> str:
             v = parse_quantity(value, expect=ax.parser)
             if ax.parser == "tokens":
                 v = None if v is PERMANENT else int(v)  # type: ignore[arg-type]
-        setattr(cfg, ax.field, v)
-        cfg.save(session_id)
+        CacheGuardConfig.set_one(session_id, ax.field, v)
     except ValueError as e:
         return f"ar:cache set {axis}: {e}"
     return f"ar:cache threshold updated: {axis} = {value}"

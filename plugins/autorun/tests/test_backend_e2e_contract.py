@@ -278,7 +278,7 @@ def test_concurrent_git_warning_is_attempted_once_through_real_hook_processes(
     with ThreadPoolExecutor(max_workers=CONCURRENT_WARNING_CALLS) as pool:
         results = list(pool.map(invoke, range(CONCURRENT_WARNING_CALLS)))
 
-    delivered = sum("Git commit rules:" in result.stdout for result in results)
+    delivered = sum("Git commit reminder:" in result.stdout for result in results)
     timed_out = [
         result
         for result in results

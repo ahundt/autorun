@@ -1298,10 +1298,7 @@ class TestClaudeHookEntryPoint:
 
         assert resp1 is not None, "PreToolUse must return a response"
         perm1 = resp1.get("hookSpecificOutput", {}).get("permissionDecision", "")
-        assert perm1 == "allow", (
-            f"First offense should ALLOW (warn only). Got permissionDecision={perm1!r}. "
-            f"enforce_task_staleness should return ctx.allow(warning) on reminder_count=1."
-        )
+        assert perm1 == "", f"First offense only warns: it neither denies nor approves. Got {perm1!r}"
         assert "WARNING" in reason1 or "WARNING" in sys_msg1, (
             f"First offense should contain WARNING text. "
             f"reason={reason1!r}, systemMessage={sys_msg1!r}"

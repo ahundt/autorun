@@ -40,7 +40,20 @@ def _dual_pretool_response(
 
 
 PRETOOL_WIRE_CASES = (
-    ("claude", "allow", _dual_pretool_response("approve", "allow", "PreToolUse", include_root_permission=True)),
+    (
+        "claude",
+        "allow",
+        {
+            **_dual_pretool_response("approve", "allow", "PreToolUse", include_root_permission=True),
+            # Of an allow's fields, Claude itself reads only additionalContext.
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "permissionDecisionReason": "Reason",
+                "additionalContext": "Reason",
+            },
+        },
+    ),
     (
         "claude",
         "deny",
@@ -53,7 +66,15 @@ PRETOOL_WIRE_CASES = (
     (
         "qwen",
         "allow",
-        {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "Reason"}},
+        {
+            "systemMessage": "Reason",
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "permissionDecisionReason": "Reason",
+                "additionalContext": "Reason",
+            },
+        },
     ),
     (
         "qwen",
@@ -224,6 +245,20 @@ class TestDualPlatformResponse:
         assert first == {"injectSteps": [{"ephemeralMessage": "Waiting on you: approve publishing."}]}
         assert second is None, "the queued notice must be consumed exactly once"
 
+    def test_antigravity_tool_result_text_reaches_the_next_model_call(self):
+        """PostToolUse there can only replace the tool's output, so autorun never uses it."""
+        from autorun.plugins import app
+
+        session_id = "agy-tool-result-text"
+        after = EventContext(session_id, "PostToolUse", cli_type="antigravity")
+        after.add_chain_notification("reminder", channel="both")
+        assert after.respond("allow", "") == {}
+        assert EventContext(session_id, "PostToolUse", cli_type="antigravity").respond("allow", "") == {}
+
+        first = app.dispatch(EventContext(session_id, "BeforeModel", cli_type="antigravity"))
+        assert first == {"injectSteps": [{"ephemeralMessage": "reminder"}]}
+        assert app.dispatch(EventContext(session_id, "BeforeModel", cli_type="antigravity")) is None
+
     def test_codex_stop_uses_one_continuation_channel(self):
         ctx = EventContext("test", "Stop", cli_type="codex")
         assert ctx.respond("block", "Keep working") == {"decision": "block", "reason": "Keep working"}
@@ -287,12 +322,8 @@ class TestDualPlatformResponse:
                     "stopReason": "",
                     "suppressOutput": False,
                     "systemMessage": "Blocked",
-                    "decision": "allow",
-                    "reason": "",
-                    "hookSpecificOutput": {
-                        "hookEventName": "BeforeAgent",
-                        "additionalContext": "Blocked",
-                    },
+                    "decision": "deny",
+                    "reason": "Blocked",
                 },
             ),
             (
@@ -317,12 +348,8 @@ class TestDualPlatformResponse:
                     "stopReason": "",
                     "suppressOutput": False,
                     "systemMessage": "Blocked",
-                    "decision": "allow",
-                    "reason": "",
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": "Blocked",
-                    },
+                    "decision": "deny",
+                    "reason": "Blocked",
                 },
             ),
             (
@@ -463,11 +490,14 @@ class TestDualPlatformResponse:
             assert fixture["session_start_output_fields"] == ["injectSteps"]
             assert response == {"injectSteps": [{"ephemeralMessage": "Reason"}]}
             return
+        # systemMessage is for the user, additionalContext for the model. Codex
+        # shows the user both fields, so it gets the text once.
         assert response == {
             "continue": True,
             "stopReason": "",
             "suppressOutput": False,
-            "systemMessage": "Reason",
+            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "Reason"},
+            **({} if cli_type == "codex" else {"systemMessage": "Reason"}),
         }
 
     @pytest.mark.parametrize("cli_type", ("claude", "gemini", "qwen"))

@@ -198,7 +198,7 @@ def apply_command_match(ctx, match: "CommandMatch") -> None:
 # API tool_names (layer 1), NOT CLI display names (layer 2). For Codex they may
 # name shell commands such as `rg --files` when Codex has no dedicated model tool.
 # The UX mismatch (Claude "Glob" displayed as "Search") is cosmetic, not functional.
-from .platforms import (CLI_TOOL_NAMES, DEGRADED_EVENT_CODE, get_tool_names, command_display_prefix,
+from .platforms import (CLI_TOOL_NAMES, get_tool_names, command_display_prefix,
                         format_command_for_cli, format_commands_for_cli, format_suggestion)
 
 
@@ -1457,7 +1457,7 @@ class LazyTranscript:
 HOOK_SCHEMAS = {
     "PreToolUse": {
         "root": {"continue", "stopReason", "suppressOutput", "systemMessage", "decision", "permissionDecision", "reason", "hookSpecificOutput"},
-        "hso": {"hookEventName", "permissionDecision", "permissionDecisionReason", "updatedInput"},
+        "hso": {"hookEventName", "permissionDecision", "permissionDecisionReason", "updatedInput", "additionalContext"},
     },
     "UserPromptSubmit": {
         "root": {"continue", "stopReason", "suppressOutput", "systemMessage", "decision", "reason", "hookSpecificOutput"},
@@ -1467,7 +1467,10 @@ HOOK_SCHEMAS = {
         "root": {"continue", "stopReason", "suppressOutput", "systemMessage", "decision", "reason", "hookSpecificOutput"},
         "hso": {"hookEventName", "additionalContext"},
     },
-    "SessionStart": {"root": {"continue", "stopReason", "suppressOutput", "systemMessage"}, "hso": {}},
+    "SessionStart": {
+        "root": {"continue", "stopReason", "suppressOutput", "systemMessage", "hookSpecificOutput"},
+        "hso": {"hookEventName", "additionalContext"},
+    },
     # Only a block has output: an allow's stdout would become compaction
     # instructions (see EventContext.respond, PATHWAY 2b).
     "PreCompact": {"root": {"decision", "reason"}, "hso": set()},
@@ -1594,11 +1597,13 @@ _CANONICAL_MESSAGE_FIELD_CANDIDATES: dict[str, tuple[str, ...]] = {
     "PreToolUse": ("hookSpecificOutput.additionalContext", "hookSpecificOutput.permissionDecisionReason"),
     "UserPromptSubmit": ("hookSpecificOutput.additionalContext",),
     "PostToolUse": ("hookSpecificOutput.additionalContext",),
+    "SessionStart": ("hookSpecificOutput.additionalContext",),
 }
 _ALL_MESSAGE_FIELDS: dict[str, tuple[str, ...]] = {
     "PreToolUse": ("reason", "systemMessage", "hookSpecificOutput.additionalContext", "hookSpecificOutput.permissionDecisionReason"),
     "UserPromptSubmit": ("systemMessage", "hookSpecificOutput.additionalContext"),
     "PostToolUse": ("systemMessage", "hookSpecificOutput.additionalContext"),
+    "SessionStart": ("systemMessage", "hookSpecificOutput.additionalContext"),
 }
 # No Stop/SubagentStop entry: Codex Stop responses only ever populate one
 # field (stop_response_uses_only_decision_and_reason=True for Codex), so
@@ -1795,14 +1800,9 @@ def validate_hook_response(event: str, response: dict, cli_type: str = "claude")
     if "hookSpecificOutput" in filtered and schema["hso"]:
         hso = filtered["hookSpecificOutput"]
         allowed_hso = schema["hso"]
-        context = hso.get("additionalContext", "")
-        # Native PreToolUse context carries degraded notices to the model;
-        # preserve the legacy filtering of every healthy response.
-        if event == "PreToolUse" and isinstance(context, str) and f"[AR_EVENT_V1:{DEGRADED_EVENT_CODE}]" in context:
-            allowed_hso = allowed_hso | {"additionalContext"}
         filtered["hookSpecificOutput"] = {k: v for k, v in hso.items() if k in allowed_hso}
     elif "hookSpecificOutput" in filtered:
-        # Event does not support hookSpecificOutput (e.g. Stop, SessionStart)
+        # Event does not support hookSpecificOutput (e.g. Stop)
         del filtered["hookSpecificOutput"]
 
     return filtered
@@ -2487,7 +2487,7 @@ class EventContext:
         return value
 
     def queue_deferred_stop_notice(self, message: str) -> None:
-        """Append an allowed-Stop notice for a later native injection event."""
+        """Append an allowed-Stop notice or tool-result text for a later native injection event."""
         self.state_update(
             _DEFERRED_STOP_NOTICES,
             lambda queued: [*(queued if isinstance(queued, list) else []), message][-32:],
@@ -2495,21 +2495,19 @@ class EventContext:
         )
 
     def pop_deferred_stop_notice(self) -> str | None:
-        """Atomically consume one queued notice, so concurrent hooks cannot repeat it."""
+        """Atomically consume the queued notices as one text, so concurrent hooks
+        cannot repeat them and an old one cannot hold back a newer one."""
         queued = self.state_get_stored(_DEFERRED_STOP_NOTICES, [])
         if not isinstance(queued, list) or not queued:
             return None
         consumed: list[str] = []
 
-        def pop_first(queued):
-            values = queued if isinstance(queued, list) else []
-            if values:
-                consumed.append(str(values[0]))
-                return values[1:]
+        def take_all(queued):
+            consumed[:] = [str(value) for value in queued] if isinstance(queued, list) else []
             return []
 
-        self.state_update(_DEFERRED_STOP_NOTICES, pop_first, [])
-        return consumed[0] if consumed else None
+        self.state_update(_DEFERRED_STOP_NOTICES, take_all, [])
+        return "\n\n".join(consumed) or None
 
     def state_set_volatile(self, name: str, value, *, session_id: str | None = None) -> None:
         """Set daemon-lifetime advisory state, with durable direct-mode fallback."""
@@ -2840,6 +2838,19 @@ class EventContext:
                     ai_text = f"{prefix}\n{ai_text}" if ai_text else prefix
                 self._chain_notifications.clear()
 
+            # A harness whose tool-result hook cannot add text gets it before
+            # its next model call instead (deliver_deferred_stop_notice).
+            if (
+                self._event == "PostToolUse"
+                and ai_text
+                and platform
+                and "BeforeModel" in platform.deferred_stop_notice_events
+            ):
+                try:
+                    self.queue_deferred_stop_notice(ai_text)
+                except Exception as exc:  # noqa: BLE001 - the tool already ran; only its notice is lost
+                    logger.error("autorun could not queue text for the next model call: %s", exc)
+
             # systemMessage: prefer human_text, fall back to ai_text for backwards compat.
             # reason="": prevents double-print when systemMessage is set
             #   (claude-code-hooks-api.md:202-210).
@@ -2921,46 +2932,21 @@ class EventContext:
         # PATHWAY 4: SessionStart (Startup Injections)
         # =====================================================================
         if self._event == "SessionStart":
-            # PATHWAY 4: to_human/to_ai silently ignored — SessionStart systemMessage is always the
-            # only notification channel for Claude (hookSpecificOutput impossible per HOOK_SCHEMAS).
-            if to_human is not True or to_ai is not True:
-                logger.debug("respond: to_human/to_ai ignored for SessionStart — systemMessage always human-visible")
-
-            # Merge accumulated chain notifications (Interoperability Superset)
-            human_text = msg_reason
-            ai_text = None
-            if self._chain_notifications:
-                if platform and platform.schema_type == "permissive":
-                    # Gemini-family CLIs support additionalContext for SessionStart.
-                    human_notifs = [m for m, c in self._chain_notifications if c in ("human", "both")]
-                    ai_notifs = [m for m, c in self._chain_notifications if c in ("ai", "both", AI_ECHO_CHANNEL)]
-                    if human_notifs:
-                        prefix = "\n".join(human_notifs)
-                        human_text = f"{prefix}\n{human_text}" if human_text else prefix
-                    if ai_notifs:
-                        ai_text = "\n".join(ai_notifs)
-                else:
-                    # Claude: merge into systemMessage. AI_ECHO_CHANNEL is
-                    # already-shown text and is excluded — this pathway has no
-                    # additionalContext to carry it, so including it would only
-                    # reprint the block to the user.
-                    notifs = [m for m, c in self._chain_notifications if c != AI_ECHO_CHANNEL]
-                    prefix = "\n".join(notifs)
-                    if prefix:
-                        human_text = f"{prefix}\n{human_text}" if human_text else prefix
-                self._chain_notifications.clear()
-
-            # Claude Code SessionStart Schema:
-            # - MUST NOT contain 'decision', 'reason', or 'hookSpecificOutput'
+            # systemMessage reaches the user only and additionalContext the model
+            # only, on Claude Code, Codex, Gemini CLI and Qwen alike. The reason
+            # is for both; to_human/to_ai are not supported here.
+            # https://code.claude.com/docs/en/hooks#sessionstart-decision-control
+            human_notifs = [m for m, c in self._chain_notifications if c in ("human", "both")]
+            ai_notifs = [m for m, c in self._chain_notifications if c in ("ai", "both", AI_ECHO_CHANNEL)]
+            self._chain_notifications.clear()
+            ai_text = "\n".join(filter(None, [*ai_notifs, msg_reason]))
             resp = {
                 "continue": True,
                 "stopReason": "",
                 "suppressOutput": False,
-                "systemMessage": human_text,
+                "systemMessage": "\n".join(filter(None, [*human_notifs, msg_reason])),
             }
-
-            # Superset Capability: Context Injection for Gemini-family CLIs
-            if platform and platform.schema_type == "permissive" and ai_text:
+            if ai_text:
                 resp["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": ai_text}
 
             return validate_hook_response(self._event, resp, cli_type=cli_type)
@@ -3016,6 +3002,20 @@ class EventContext:
     # === Convenience aliases ===
     def allow(self, reason: str = "") -> Dict:
         return self.respond("allow", reason)
+
+    def notice(self, reason: str = "") -> Dict:
+        """Let the action go on, with a message, without approving it.
+
+        ``allow`` on PreToolUse also skips Claude Code's own permission prompt,
+        so it is for calls the user granted; warnings use this.
+        """
+        if self._event != "PreToolUse":
+            return self.respond("allow", reason)
+        from .platforms import platform_for
+
+        resp = platform_for(self.cli_type).hook_protocol.pretool_notice(
+            format_suggestion(reason, self.cli_type), get_cli_event_name(self._event, self.cli_type))
+        return validate_hook_response(self._event, resp, cli_type=self.cli_type)
 
     def deny(self, reason: str) -> Dict:
         return self.respond("deny", reason)
@@ -3249,7 +3249,7 @@ class AutorunApp:
                 return {k: v for k, v in result.items() if k != "_autorun_failure_code"}
         # Flush accumulated notifications if no handler returned a response
         if flush_notifications and ctx._chain_notifications:
-            return ctx.respond("allow", "")
+            return ctx.notice()
         return None
 
     def _find_command(self, prompt: str, cli_type: str | None = None) -> Optional[CommandMatch]:

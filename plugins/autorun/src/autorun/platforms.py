@@ -588,6 +588,14 @@ class HookProtocol:
             "hookSpecificOutput": hook_output,
         }
 
+    def pretool_notice(self, reason: str, event_name: str) -> dict:
+        """Let a tool call go on, with a message, without approving it.
+
+        The same as an allow where the harness still asks the user after one
+        (Qwen Code 0.21.15 and Gemini CLI 0.51.0 act only on deny and ask).
+        """
+        return self.pretool_response("allow", reason, event_name)
+
     def response_to_reject_stop_and_continue(self, reason: str) -> dict:
         """Prevent a Stop while continuing work.
 
@@ -636,7 +644,11 @@ class HookProtocol:
                     "permissionDecisionReason": reason,
                 }}
             return {"hookSpecificOutput": {"hookEventName": event_name, "additionalContext": reason}}
-        response = self.pretool_response(decision, reason, event_name)
+        response = (
+            self.pretool_notice(reason, event_name)
+            if decision == "allow"
+            else self.pretool_response(decision, reason, event_name)
+        )
         filtered = self.filter_response_to_harness_schema("PreToolUse", response)
         if filtered is not None:
             return filtered
@@ -744,8 +756,23 @@ class ClaudeHookProtocol(HookProtocol):
         if response.get("permissionDecision") == "deny":
             response["reason"] = ""
             response["systemMessage"] = ""
-        elif decision == "allow" and f"[AR_EVENT_V1:{DEGRADED_EVENT_CODE}]" in reason:
+        elif reason and response.get("permissionDecision") == "allow":
+            # On an allow, Claude Code shows systemMessage to the user only and
+            # writes permissionDecisionReason to its debug log only.
+            # https://code.claude.com/docs/en/hooks#pretooluse-decision-control
             response["hookSpecificOutput"]["additionalContext"] = reason
+        return response
+
+    def pretool_notice(self, reason: str, event_name: str) -> dict:
+        """An allow without the decision: "allow" skips Claude Code's own
+        permission prompt, and a warning is not an approval.
+        https://code.claude.com/docs/en/hooks#pretooluse-decision-control
+        """
+        response = self.pretool_response("allow", reason, event_name)
+        for name in ("decision", "permissionDecision", "reason"):
+            response.pop(name, None)
+        for name in ("permissionDecision", "permissionDecisionReason"):
+            response["hookSpecificOutput"].pop(name, None)
         return response
 
 
@@ -813,9 +840,9 @@ class QwenHookProtocol(HookProtocol):
                 )
                 decision = "deny"
             native = self.pretool_response(decision, reason, "PreToolUse")
-            # Degraded allows need model context and a human notice; healthy
-            # replies keep their existing compact shape.
-            if decision == "allow" and f"[AR_EVENT_V1:{DEGRADED_EVENT_CODE}]" in reason:
+            # Qwen hands an allow's text to the model only as additionalContext
+            # and to the user only as systemMessage.
+            if decision == "allow" and reason:
                 native["hookSpecificOutput"]["additionalContext"] = reason
                 native["systemMessage"] = reason
             return native
@@ -956,7 +983,23 @@ class AntigravityHookProtocol(HookProtocol):
                 native["permissionOverrides"] = overrides
             return native
         if event == "PostToolUse":
+            # `overwriteResult` replaces the tool's output, and not every
+            # release sends the hook that output, so it cannot be appended to.
+            # EventContext.respond queues the text for the next PreInvocation.
             return {}
+        if event == "UserPromptSubmit" and "injectSteps" not in response:
+            nested = response.get("hookSpecificOutput")
+            for_user = response.get("systemMessage") or ""
+            for_model = (nested.get("additionalContext") if isinstance(nested, dict) else "") or ""
+            if response.get("decision") in {"block", "deny"}:
+                return {
+                    "injectSteps": [{"errorMessage": {"userMessage": self._message(response)}}],
+                    "terminationBehavior": "terminate",
+                }
+            if for_user and for_user != for_model:
+                # Shown to the user; the model reads only the inner systemMessage.
+                step = {"systemMessage": for_model, "metadata": {"user_markdown": for_user}}
+                return {"injectSteps": [{"systemMessage": step}]}
         if event in {"SessionStart", "BeforeModel", "UserPromptSubmit", "AfterModel"}:
             # Already native when the client filters what the daemon filtered.
             steps = response.get("injectSteps")
@@ -973,6 +1016,8 @@ class AntigravityHookProtocol(HookProtocol):
                 "",
             }:
                 native["terminationBehavior"] = response["terminationBehavior"]
+            elif event in {"BeforeModel", "UserPromptSubmit"} and response.get("terminationBehavior") == "terminate":
+                native["terminationBehavior"] = "terminate"
             return native
         if event in {"Stop", "SubagentStop"}:
             native = {
@@ -1064,9 +1109,11 @@ GEMINI_HOOKS = GeminiHookProtocol(
     root_block_decision="deny",
     stop_blocking_decision="deny",
     requires_json_for_unhandled_hook=True,
-    # BeforeAgent/AfterTool accept structured decisions, but autorun has long
-    # treated both as feedback-only context events. Preserve that behavior;
-    # AfterTool is additionally filtered as lifecycle output by the validator.
+    # BeforeAgent: a deny ends the turn before any model request, leaves the
+    # prompt out of the history and shows "Agent execution blocked: " plus
+    # systemMessage (Gemini CLI 0.51.0 bundle, fireBeforeAgentHookSafe and
+    # handleAgentExecutionBlockedEvent). AfterTool stays feedback-only.
+    context_events_with_block_decision=frozenset({"UserPromptSubmit"}),
     # https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/writing-hooks.md
     # https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/hooks/types.ts
     # https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/hooks/hookAggregator.ts
@@ -1083,6 +1130,10 @@ QWEN_HOOKS = QwenHookProtocol(
     root_block_decision="deny",
     stop_response_uses_only_decision_and_reason=True,
     requires_json_for_unhandled_hook=True,
+    # UserPromptSubmit: a deny ends the turn before any model request and the
+    # terminal shows the reason with the original prompt (Qwen Code 0.21.15
+    # chunk-L7RG5PVT.js:149421-149452, "user_prompt_submit_blocked").
+    context_events_with_block_decision=frozenset({"UserPromptSubmit"}),
     # DOCS/IMPLEMENTATION MISMATCH: Qwen's docs and PostToolUseOutput type expose
     # top-level decision/reason, and HookAggregator records a block. However,
     # firePostToolUseHook() never calls isBlockingDecision(); it stops only when
@@ -1107,6 +1158,10 @@ ANTIGRAVITY_HOOKS = AntigravityHookProtocol(
     stop_blocking_decision="continue",
     stop_response_uses_only_decision_and_reason=True,
     requires_json_for_unhandled_hook=True,
+    # The first PreInvocation of a turn is autorun's UserPromptSubmit; its
+    # "terminate" stops the turn before the model is called (hooks reference
+    # inside agy 1.5.30, "PreInvocation Contract").
+    context_events_with_block_decision=frozenset({"UserPromptSubmit"}),
     hook_manifest_container_key="autorun",
     manifest_events_with_flat_handlers=frozenset(
         {
@@ -1139,12 +1194,11 @@ NO_HOOKS = HookProtocol("none", stop_response_uses_only_decision_and_reason=True
 # contract; there is no exit-code channel and no ask dialog to answer, and
 # Claude's deny-blanking specialization exists only for its exit-2 stderr
 # duplication, which a socket does not have.
-# UserPromptSubmit stays feedback-only: a `chat.message` hook that throws does
-# stop the prompt before it is saved, but OpenCode 1.18.31 answers the client
-# with HTTP 500 "Unexpected server error. Check server logs for details." and
-# drops the reason (probed with `opencode serve` in a sandbox; no model
-# called), so a held prompt would fail without saying why or how to resend.
-OPENCODE_HOOKS = HookProtocol("opencode")
+# UserPromptSubmit: a `chat.message` hook that throws stops the prompt before
+# it is saved. OpenCode 1.18.31 answers the client with HTTP 500 "Unexpected
+# server error" and drops the reason, so the shim shows the reason itself, in
+# a toast sent after that error's own, and puts the text back in the input.
+OPENCODE_HOOKS = HookProtocol("opencode", context_events_with_block_decision=frozenset({"UserPromptSubmit"}))
 
 # Pi's TypeScript extension consumes the shared dual-shape response in-process.
 # Tool denial becomes `{ block: true, reason }`; Stop rejection is translated

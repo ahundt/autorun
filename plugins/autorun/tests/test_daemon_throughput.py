@@ -82,8 +82,10 @@ def test_empty_antigravity_notice_check_takes_no_write(backend, transactions):
     # A fresh read must also notice a queue written outside the daemon cache.
     other = EventContext(session_id="agy-empty", event="Stop", cli_type="antigravity")
     other.queue_deferred_stop_notice("pending notice")
+    other.queue_deferred_stop_notice("newer notice")
     transactions.clear()
-    assert "pending notice" in str(core.app.dispatch(ctx))
+    # One model call delivers the whole queue, so an old text holds nothing back.
+    assert core.app.dispatch(ctx) == {"injectSteps": [{"ephemeralMessage": "pending notice\n\nnewer notice"}]}
     assert transactions == ["agy-empty"]
     transactions.clear()
     assert core.app.dispatch(ctx) is None

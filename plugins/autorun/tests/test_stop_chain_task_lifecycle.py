@@ -606,6 +606,26 @@ class TestPendingStopInjection:
         assert not any(ch == "human" for _, ch in post_ctx._chain_notifications), "the block must not be re-printed to the user; the Stop hook already did"
 
 
+    def test_replay_names_only_tasks_still_unfinished(self, isolated_task_config, isolated_session):
+        """The tool call that delivers the block is often the update that finished a task."""
+        sid = f"test-replay-live-{time.time()}"
+        store = ThreadSafeDB()
+        manager = TaskLifecycle(session_id=sid, config=isolated_task_config)
+        manager.create_task("1", {"subject": "Alpha"}, "Task #1 created successfully")
+        manager.create_task("2", {"subject": "Beta"}, "Task #2 created successfully")
+        manager.handle_stop(make_stop_ctx(session_id=sid, store=store))
+        manager.update_task("1", {"status": "completed"}, "Updated task #1 status")
+
+        post_ctx = EventContext(
+            session_id=sid, event="PostToolUse", tool_name="Read", tool_input={}, store=store,
+            active_tools=task_tool_evidence(None),
+        )
+        deliver = next(h for h in plugins.app.chains["PostToolUse"] if h.__name__ == "deliver_pending_stop_injection")
+        deliver(post_ctx)
+        (text,) = [message for message, _ in post_ctx._chain_notifications]
+        assert "CANNOT STOP" in text and "Beta" in text and "Alpha" not in text, text
+
+
 # === Test 10: End-to-end PostToolUse TaskCreate → Stop blocked ===
 
 

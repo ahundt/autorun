@@ -1,17 +1,16 @@
-"""Bounded cross-process claims for explicitly idempotent hook messages."""
+"""Show an informational hook message once, then only every Nth time it recurs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
 import logging
-import math
 import time
 
 from .config import (
     CONFIG,
     MESSAGE_DEDUP_DEFAULT_ENTRY_CAP,
-    MESSAGE_DEDUP_DEFAULT_WINDOW_SECONDS,
+    MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES,
 )
 from .session_manager import SessionPersistenceError, state_failure_is_contention
 
@@ -44,16 +43,16 @@ def _retry_budget_allows_another_attempt(ctx) -> bool:
 
 @dataclass(frozen=True)
 class MessageDelivery:
-    """Opt-in temporal delivery policy for one informational message.
+    """Opt-in repeat limit for one informational message.
 
-    The caller supplies a stable semantic identity. Event, harness, channels,
-    and formatted text are added to the digest so unrelated deliveries cannot
-    suppress one another accidentally.
+    ``identity`` names the notice. Event, harness and channels are added to it
+    so unrelated deliveries cannot suppress one another. A changed text under
+    the same identity always shows.
     """
 
     category: str
     identity: str
-    window_seconds: float | None = None
+    repeat_every_matches: int | None = None
     channels: tuple[str, ...] = ("human", "ai")
 
 
@@ -64,20 +63,12 @@ def _delivery_enabled(delivery: MessageDelivery) -> bool:
     return isinstance(categories, dict) and categories.get(delivery.category) is True
 
 
-def _window_seconds(delivery: MessageDelivery) -> float:
-    value = (
-        delivery.window_seconds
-        if delivery.window_seconds is not None
-        else CONFIG.get(
-            "message_dedup_window_seconds",
-            MESSAGE_DEDUP_DEFAULT_WINDOW_SECONDS,
-        )
-    )
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return 0.0
-    return parsed if math.isfinite(parsed) and parsed > 0 else 0.0
+def _repeat_every_matches(delivery: MessageDelivery) -> int:
+    """Recurrences until the message shows again; 0 never shows it, -1 is invalid."""
+    value = delivery.repeat_every_matches
+    if value is None:
+        value = CONFIG.get("message_dedup_repeat_every_matches", MESSAGE_DEDUP_DEFAULT_REPEAT_EVERY_MATCHES)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else -1
 
 
 def _entry_cap() -> int | None:
@@ -87,34 +78,37 @@ def _entry_cap() -> int | None:
     )
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         logger.warning(
-            "message_dedup_max_entries_per_session must be an integer greater than 0, got %r; temporal suppression is disabled for this call",
+            "message_dedup_max_entries_per_session must be an integer greater than 0, got %r; repeats are not limited for this call",
             value,
         )
         return None
     return value
 
 
-def _digest(ctx, delivery: MessageDelivery, message: str) -> str:
-    parts = (
-        delivery.category,
-        delivery.identity,
-        str(getattr(ctx, "event", "")),
-        str(getattr(ctx, "cli_type", "")),
-        "\x1f".join(delivery.channels),
-        message,
-    )
+def _digest(*parts: str) -> str:
     payload = "\x00".join(parts).encode("utf-8", errors="surrogatepass")
     return hashlib.blake2b(payload, digest_size=_DIGEST_SIZE_BYTES).hexdigest()
+
+
+def forget_message_deliveries(ctx) -> None:
+    """Let every message show again: a compaction dropped the earlier copies."""
+    try:
+        if ctx.state_get(_STATE_FIELD, {}):
+            ctx.state_set(_STATE_FIELD, {})
+    except SessionPersistenceError as exc:
+        logger.warning("Message claims were not cleared after compaction: %s", exc)
 
 
 def claim_message_delivery(
     ctx,
     delivery: MessageDelivery,
     message: str,
-    *,
-    now: float | None = None,
 ) -> bool:
-    """Return whether this process owns the delivery.
+    """Return whether to show ``message`` now.
+
+    It shows the first time, when its text changed, and on every
+    ``repeat_every_matches``-th recurrence. The count is of recurrences and not of
+    seconds because models differ several-fold in tool calls per minute.
 
     Disabled, invalid, empty, or persistence-failed claims return ``True``:
     duplication is preferable to losing an informational warning. Callers must
@@ -122,60 +116,41 @@ def claim_message_delivery(
     transitions, command replies, or Stop-generation instructions.
     """
 
+    repeat_every_matches = _repeat_every_matches(delivery)
+    if repeat_every_matches == 0:
+        return False
     if not message or not _delivery_enabled(delivery):
         return True
-    window = _window_seconds(delivery)
-    if window <= 0:
-        return True
-
-    try:
-        explicit_now = None if now is None else float(now)
-    except (TypeError, ValueError):
-        return True
-    if explicit_now is not None and not math.isfinite(explicit_now):
-        return True
-    digest = _digest(ctx, delivery, message)
     cap = _entry_cap()
-    if cap is None:
+    if repeat_every_matches < 0 or cap is None:
         return True
+    key = _digest(
+        delivery.category,
+        delivery.identity,
+        str(getattr(ctx, "event", "")),
+        str(getattr(ctx, "cli_type", "")),
+        "\x1f".join(delivery.channels),
+    )
+    text = _digest(message)
     outcome = {"deliver": True}
 
     def claim(current):
-        # The clock is read HERE, after state_update holds the store lock. A
-        # pre-lock time.time() plus a lock wait made the stored claim look
-        # like it came from the future: the backward-travel guard below
-        # discarded it, the warning delivered again, and the replacement
-        # claim carried an older timestamp inviting a third delivery
-        # (reproduced 2026-08-04 — three deliveries of one git warning from
-        # four concurrent hook processes). Read under the lock, timestamp
-        # order matches lock order, so the guard fires only on genuine
-        # wall-clock steps. The explicit ``now`` stays for tests.
-        claimed_at = time.time() if explicit_now is None else explicit_now
-        expires_at = claimed_at + window
-        raw = current if isinstance(current, dict) else {}
-        active: dict[str, list[float]] = {}
-        for key, entry in raw.items():
-            if isinstance(key, str) and isinstance(entry, (list, tuple)) and len(entry) == _CLAIM_FIELD_COUNT:
-                try:
-                    prior_claimed, prior_expires = map(float, entry)
-                except (TypeError, ValueError):
-                    continue
-                # Wall time is required across processes. If it moves backward,
-                # a claim from the future is invalid instead of suppressing for
-                # an unbounded interval.
-                if prior_claimed <= claimed_at < prior_expires:
-                    active[key] = [prior_claimed, prior_expires]
-
-        if digest in active:
-            outcome["deliver"] = False
-            return active
-
-        if len(active) >= cap:
-            oldest = min(active, key=lambda key: active[key][1])
-            active.pop(oldest, None)
-        active[digest] = [claimed_at, expires_at]
-        outcome["deliver"] = True
-        return active
+        # Entries an older build wrote ([claimed_at, expires_at]) are dropped.
+        shown = {
+            name: list(entry)
+            for name, entry in (current if isinstance(current, dict) else {}).items()
+            if isinstance(entry, (list, tuple))
+            and len(entry) == _CLAIM_FIELD_COUNT
+            and isinstance(entry[0], str)
+            and isinstance(entry[1], int)
+        }
+        prior_text, withheld = shown.pop(key, (None, 0))
+        outcome["deliver"] = prior_text != text or withheld + 1 >= repeat_every_matches
+        # Re-inserted last, so the entry dropped at the cap is the least recent.
+        shown[key] = [text, 0 if outcome["deliver"] else withheld + 1]
+        while len(shown) > cap:
+            shown.pop(next(iter(shown)))
+        return shown
 
     while True:
         try:
@@ -194,11 +169,11 @@ def claim_message_delivery(
             # duplicated informational message is preferable to a lost one,
             # which is the long-standing contract of this helper.
             logger.warning(
-                "Temporal message claim was not persisted; delivering fail-open: %s",
+                "Message claim was not persisted; delivering fail-open: %s",
                 exc,
             )
             return True
     return outcome["deliver"]
 
 
-__all__ = ["MessageDelivery", "claim_message_delivery"]
+__all__ = ["MessageDelivery", "claim_message_delivery", "forget_message_deliveries"]

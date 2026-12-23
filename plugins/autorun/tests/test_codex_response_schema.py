@@ -856,7 +856,7 @@ def test_codex_pretooluse_git_commit_rules_warning_is_valid_context():
 
     assert response is not None
     assert_codex_response_valid("PreToolUse", response)
-    assert "Git commit rules" in json.dumps(response)
+    assert "Git commit reminder" in json.dumps(response)
     hso = response["hookSpecificOutput"]
     assert "permissionDecision" not in hso
     assert "permissionDecisionReason" not in hso

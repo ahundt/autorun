@@ -212,8 +212,41 @@ class TestDaemonSocketFrames:
             assert len(output["toasts"]) == 1
             assert format_commands_for_cli(client.DEGRADED_NOTICE, "opencode") in output["toasts"][0]["body"]["message"]
         else:
-            assert output == {"output": "contents", "toasts": []}
+            assert output["output"] == "contents\n\nhealthy hint"
+            assert [toast["body"]["title"] for toast in output["toasts"]] == ["Autorun"]
         assert [frame["hook_event_name"] for frame in frames] == ["OpenCodeAttach", "PreToolUse", "PostToolUse"]
+
+    @pytest.mark.skipif(shutil.which("bun") is None or not hasattr(socket, "AF_UNIX"), reason="Bun and Unix sockets required")
+    @pytest.mark.parametrize("mode", ["deliver-prompt", "deliver-prompt-file"])
+    def test_a_held_prompt_tells_the_user_why_and_restores_plain_text(self, tmp_path, short_socket_dir, mode):
+        path = short_socket_dir / "held.sock"
+        _frames, thread = self._serve(path, {"UserPromptSubmit": {"decision": "block", "reason": "held: send again"}}, connections=2)
+        result = json.loads(_run_shim(tmp_path, path, mode).stdout)
+        thread.join(timeout=10)
+        assert result["stopped"] == "held: send again" and result["toasts"] == ["held: send again"], result
+        # An attachment cannot be put back, and resending without it would drop it unseen.
+        assert result["restored"] == (["Continue."] if mode == "deliver-prompt" else []), result
+
+    @pytest.mark.skipif(shutil.which("bun") is None or not hasattr(socket, "AF_UNIX"), reason="Bun and Unix sockets required")
+    def test_a_prompt_notice_for_the_user_never_reaches_the_model(self, tmp_path, short_socket_dir):
+        path = short_socket_dir / "user.sock"
+        _frames, thread = self._serve(path, {"UserPromptSubmit": {"decision": "allow", "systemMessage": "cost notice"}}, connections=2)
+        result = json.loads(_run_shim(tmp_path, path, "deliver-prompt").stdout)
+        thread.join(timeout=10)
+        assert result == {"toasts": ["cost notice"], "restored": [], "model": []}
+
+    @pytest.mark.skipif(shutil.which("bun") is None or not hasattr(socket, "AF_UNIX"), reason="Bun and Unix sockets required")
+    @pytest.mark.parametrize("mode", ["deliver-tool", "deliver-mcp"])
+    def test_tool_result_replies_reach_the_model(self, tmp_path, short_socket_dir, mode):
+        """Both PostToolUse replies: todo.updated's own, and the finished tool's."""
+        path = short_socket_dir / "post.sock"
+        reply = {"systemMessage": "reminder", "hookSpecificOutput": {"additionalContext": "reminder"}}
+        frames, thread = self._serve(path, {"PostToolUse": reply}, connections=3)
+        result = json.loads(_run_shim(tmp_path, path, mode).stdout)
+        thread.join(timeout=10)
+        assert [frame.get("tool_name") for frame in frames] == [None, "todowrite", "bash"]
+        separator = "|" if mode == "deliver-mcp" else "\n\n"
+        assert result["model"] == f"ran{separator}reminder\n\nreminder", result
 
     def _serve(self, socket_path, replies, connections=2):
         """Answer N frames the way the daemon does: one connection each.
@@ -473,14 +506,17 @@ class TestDaemonSocketFrames:
             socket_path,
             {
                 "OpenCodeAttach": {},
-                "UserPromptSubmit": {"systemMessage": "Cache expired; review cost before continuing."},
+                "UserPromptSubmit": {
+                    "systemMessage": "Your task list has 2 open tasks.",
+                    "hookSpecificOutput": {"additionalContext": "Your task list has 2 open tasks."},
+                },
             },
             connections=1 + prompt_count,
         )
         result = _run_shim(tmp_path, socket_path, mode)
         thread.join(timeout=25)
 
-        assert "Cache expired; review cost before continuing." in result.stdout
+        assert "Your task list has 2 open tasks." in result.stdout
         prompts = frames[1:]
         assert len(prompts) == prompt_count
         assert {prompt["hook_event_name"] for prompt in prompts} == {"UserPromptSubmit"}
@@ -942,6 +978,8 @@ import { AutorunPlugin, runArCommand } from "./autorun.js"
 if (process.argv[2] === "command") {
   // The executor stands alone: no plugin init, so no attach frame precedes
   // the command frame and the stub server sees exactly one connection.
+  // OpenCode's plugin loader calls each export with its context object.
+  if (JSON.stringify(await runArCommand({ client: {} })) !== "{}") throw new Error("ran a command at startup")
   console.log(await runArCommand("/ar:st", process.cwd()))
   process.exit(0)
 }
@@ -1114,6 +1152,33 @@ if (process.argv[2] === "degraded-notice") {
   const output = { title: "file", output: "contents", metadata: {} }
   await hooks["tool.execute.after"](input, output)
   console.log(JSON.stringify({output: output.output, toasts}))
+  process.exit(0)
+}
+
+// What the user sees (toasts, restored input) and what the model sees (parts, tool result).
+if (process.argv[2]?.startsWith("deliver-")) {
+  const toasts = [], restored = []
+  client.tui = {
+    showToast: async ({ body }) => toasts.push(body.message),
+    appendPrompt: async ({ body }) => restored.push(body.text),
+  }
+  const hooks = await AutorunPlugin({ directory: process.cwd(), client })
+  const parts = [{ type: "text", text: "Continue." }]
+  if (process.argv[2] === "deliver-prompt-file") parts.push({ type: "file", url: "file:///a.png" })
+  const result = { toasts, restored }
+  if (process.argv[2].startsWith("deliver-prompt")) {
+    try {
+      await hooks["chat.message"]({ sessionID: "s" }, { parts })
+    } catch (error) { result.stopped = error.message }
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    result.model = parts.filter((part) => part.synthetic).map((part) => part.text)
+  } else {
+    await hooks.event({ event: { type: "todo.updated", properties: { sessionID: "s", todos: [] } } })
+    const output = process.argv[2] === "deliver-mcp" ? { content: [{ type: "text", text: "ran" }] } : { output: "ran" }
+    await hooks["tool.execute.after"]({ tool: "bash", sessionID: "s", callID: "c1" }, output)
+    result.model = output.output ?? output.content.map((item) => item.text).join("|")
+  }
+  console.log(JSON.stringify(result))
   process.exit(0)
 }
 

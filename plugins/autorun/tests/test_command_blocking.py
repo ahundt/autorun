@@ -684,13 +684,13 @@ class TestRuleStacking:
         perm = result.get("hookSpecificOutput", {}).get("permissionDecision")
         assert perm == "deny", f"deny must win over warn, got {perm!r}"
 
-    def test_warn_only_produces_allow_with_message(self):
-        """git status alone (warn-only) → permissionDecision=allow, message in systemMessage."""
+    def test_warn_only_goes_on_with_a_message_and_no_approval(self):
+        """git status alone (warn-only): no decision, message in systemMessage."""
         ctx = self._ctx("git status")
         result = plugins.check_blocked_commands(ctx)
         assert result is not None, "git status should trigger the warn integration"
         perm = result.get("hookSpecificOutput", {}).get("permissionDecision")
-        assert perm == "allow", f"warn-only must be allow, got {perm!r}"
+        assert perm is None, f"a warning must not approve or deny, got {perm!r}"
         msg = result.get("systemMessage", "") + result.get("reason", "")
         assert "CLAUDE.md" in msg or "git" in msg.lower(), "warn message should mention CLAUDE.md or git requirements"
 
@@ -730,7 +730,7 @@ class TestRuleStacking:
             + second.get("hookSpecificOutput", {}).get("additionalContext", "")
             + second.get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
         )
-        assert "Git commit rules" in first_text
+        assert "Git commit reminder" in first_text
         assert second_text == ""
 
     @pytest.mark.parametrize("platform", hook_platforms(), ids=lambda item: item.name)
@@ -769,7 +769,7 @@ class TestRuleStacking:
                 )
             )
 
-        assert "Git commit rules" in rendered(first)
+        assert "Git commit reminder" in rendered(first)
         assert rendered(second) == ""
 
     def test_identical_deny_is_never_temporally_deduplicated(self):

@@ -230,14 +230,30 @@ A pattern is a literal substring by default; `regex:` and `glob:` switch modes, 
 1. allows: `/ar:ok`, `/ar:ok --global`
 2. session blocks (a deny overrides a warning)
 3. global blocks
-4. rule files: `.claude/autorun.*.local.md` in the working directory and each parent up to the repository root (outside a repository, the working directory only), nearest first, then `~/.claude/autorun.*.local.md`; for the same pattern the nearest file's rule applies
+4. rule files: `.claude/autorun.*.local.md` in the working directory and each parent up to the repository root (outside a repository, the working directory only), nearest first, then `~/.claude/autorun.*.local.md`; for the same pattern the nearest file's rule applies, and it replaces a built-in warning but cannot turn a built-in block into a warning
 5. the built-in guards above (`DEFAULT_INTEGRATIONS` in `plugins/autorun/src/autorun/config.py`)
 
-`/ar:reload` rereads the rule files.
+`/ar:reload` rereads the rule files and `~/.autorun/autorun.config.json`.
+
+#### How often a warning repeats
+
+The git commit reminder shows on a session's first git command, on every 50th git command after that, and again after a compaction. It never blocks a command, and denials always show.
+
+| Command | Effect from the next git command |
+|---|---|
+| `/ar:git-commit-reminder off` | stop the reminder in this session |
+| `/ar:git-commit-reminder on` | turn it back on |
+| `/ar:git-commit-reminder 200` | show it every 200 git commands; `1` shows it on each one |
+| `/ar:git-commit-reminder --global off` | stop it in every session; `on` and a count work the same way |
+| `/ar:git-commit-reminder` | show the current setting |
+
+None of these changes which git commands are blocked.
+
+A warning from your own rule file shows on every match. To limit it the same way, add `dedup_category: integration_warning` to the file's frontmatter, and optionally its own count, such as `dedup_repeat_every_matches: 20`. The default count, 50 for the reminder and for rule files, is `message_dedup_repeat_every_matches` in `~/.autorun/autorun.config.json`; run `/ar:reload` after changing it.
 
 #### Who can change permissions
 
-`/ar:ok`, `/ar:no`, and `/ar:clear` (each with or without `--global`), `/ar:file`, `/ar:cache`, `/ar:task pause`, and `/ar:task ignore` change what the agent may do, so each takes effect when you type the command.
+`/ar:ok`, `/ar:no`, and `/ar:clear` (each with or without `--global`), `/ar:file`, `/ar:cache`, `/ar:git-commit-reminder`, `/ar:reload`, `/ar:task pause`, and `/ar:task ignore` change what the agent may do or is told, so each takes effect when you type the command.
 
 autorun leaves state unchanged and answers "Only the user can run /ar:ok. Ask them to type it." when a subagent, the model (through a skill or tool), or the agent's own harness sends one of these commands. Other commands, such as `/ar:status`, `/ar:task status`, and `/ar:go`, run for any sender. The table lists what each agent refuses and which routes look identical to your typing.
 
@@ -352,7 +368,7 @@ Settings live in `~/.autorun/task-lifecycle.config.json`. [docs/TASK_TRACKING.md
 | `/ar:cache` | hold or warn before a prompt re-writes an expired prompt cache (options below) |
 | `/ar:restart-daemon` | restart the daemon for this install |
 
-`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex; for Pi print mode, `/ar cache global on`) makes them hold under the same lifetime rules. Gemini CLI, Qwen Code, Antigravity and OpenCode only warn. A guessed lifetime holds only after twice a backend-specific guess (OpenAI-backed records: 2 hours). In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
+`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex; for Pi print mode, `/ar cache global on`) makes them hold under the same lifetime rules. Gemini CLI, Qwen Code, Antigravity and OpenCode also warn until `/ar:cache on`; Qwen Code and Antigravity then need the lifetime too, for example `/ar:cache set age 1h`. When the lifetime is a guess, autorun holds only after twice that time: after 2 idle hours on OpenAI models and 1 idle hour in Gemini CLI. In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
 
 Send the same text again to proceed once, or run `/ar:cache ok`, which sends the held prompt in its own request (on Claude Code a slash command is itself a model request).
 

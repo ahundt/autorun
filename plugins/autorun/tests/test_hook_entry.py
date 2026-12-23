@@ -1536,7 +1536,7 @@ class TestTryCliRobustness:
         captured = capsys.readouterr()
         assert exc.value.code == 0
         output = json.loads(captured.out)
-        assert output.get("hookSpecificOutput", {}).get("permissionDecision") == "allow"
+        assert "permissionDecision" not in output["hookSpecificOutput"]
         assert "degraded_decision" in captured.out
         assert captured.err == ""
 
@@ -2564,7 +2564,7 @@ def test_wrapper_fail_open_tells_the_user_what_the_client_path_would(cli_type, n
     carrier = overrides.get(native_event, overrides.get(None, "systemMessage"))
     if carrier == "injectSteps":
         assert message in wrapper["injectSteps"][0]["ephemeralMessage"]
-        assert message in client["injectSteps"][0]["ephemeralMessage"]
+        assert message in json.dumps(client["injectSteps"][0])
     elif carrier:
         assert message in wrapper[carrier], (cli_type, native_event, wrapper)
         assert message in client[carrier], (cli_type, native_event, client)

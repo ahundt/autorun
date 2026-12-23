@@ -659,6 +659,21 @@ class TestLoadThresholdGlobalVisibility:
         assert got.cache_age_max_seconds == pytest.approx(600)
 
 
+    def test_setting_one_session_threshold_leaves_the_others_global(self, tmp_state_dir):
+        from autorun.cache_guard import CacheGuardConfig, cache_command
+        sid = _sid("th-one")
+        cache_command("global set age 10m", sid)
+        cache_command("set ratio 0.5", sid)
+        cache_command("set expired-min-tokens 300k", sid)
+        cache_command("global set age 1h", sid)
+        got = CacheGuardConfig.load(sid)
+        assert (got.cache_age_max_seconds, got.cache_hit_ratio_min, got.expired_min_tokens) == (3600, 0.5, 300_000)
+        cache_command("set read 25k", sid)
+        cache_command("set read perm", sid)
+        got = CacheGuardConfig.load(sid)
+        assert (got.cache_read_tokens_min, got.cache_hit_ratio_min) == (None, 0.5)
+
+
 class TestClockSkew:
     def test_future_timestamp_treated_as_unknown(self, tmp_path):
         from autorun.cache_guard import _read_jsonl_tail

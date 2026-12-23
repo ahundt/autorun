@@ -369,9 +369,9 @@ class TestRejectedOffWritesNoUnacceptedPlan:
         return plan
 
     def _recover(self, project, source):
-        return pe.recover_unexported_plans(
-            _event("S2", project, "SessionStart", source=source)
-        )
+        ctx = _event("S2", project, "SessionStart", source=source)
+        assert pe.recover_unexported_plans(ctx) is None, "a response would end the SessionStart chain"
+        return ctx.respond("allow", "") if ctx._chain_notifications else None
 
     def test_abandoned_plan_is_not_written_to_the_accepted_dir(self, project, plans_dir):
         self._write(project, plans_dir)

@@ -133,6 +133,14 @@ def cleanup_global_state():
 # =============================================================================
 
 
+def _recovery_response(ctx):
+    """What the harness gets: the handler queues its notice so later SessionStart handlers still run."""
+    from autorun.plan_export import recover_unexported_plans
+
+    assert recover_unexported_plans(ctx) is None
+    return ctx.respond("allow", "") if ctx._chain_notifications else None
+
+
 class TestPlanExportConfig:
     """Tests for PlanExportConfig dataclass."""
 
@@ -930,7 +938,7 @@ class TestHookDispatchIntegration:
             store=store
         )
 
-        result = recover_unexported_plans(ctx2)
+        result = _recovery_response(ctx2)
 
         # Should have exported the plan
         if result:
@@ -1293,7 +1301,7 @@ class TestSessionStartResponseSchema:
             tool_input={"cwd": str(temp_project["project_dir"])},
             store=store2
         )
-        response = recover_unexported_plans(ctx2)
+        response = _recovery_response(ctx2)
 
         # Must return a response (plan was unexported)
         assert response is not None, "Expected recovery response for unexported plan"
@@ -1320,7 +1328,7 @@ class TestSessionStartResponseSchema:
             tool_input={"cwd": str(temp_project["project_dir"])},
             store=store
         )
-        response = recover_unexported_plans(ctx)
+        response = _recovery_response(ctx)
         assert response is None
 
     def test_recovery_response_contains_plan_count(self, temp_project):
@@ -1346,7 +1354,7 @@ class TestSessionStartResponseSchema:
             tool_input={"cwd": str(temp_project["project_dir"])},
             store=store2
         )
-        response = recover_unexported_plans(ctx2)
+        response = _recovery_response(ctx2)
         assert response is not None
         assert "1 plan(s)" in response["systemMessage"]
 
@@ -1685,7 +1693,7 @@ class TestOption1RecoveryFlow:
             tool_input={"cwd": str(temp_project["project_dir"])},
             store=store2
         )
-        response = recover_unexported_plans(ctx2)
+        response = _recovery_response(ctx2)
 
         assert response is not None
         # Lifecycle event fields only
@@ -2647,7 +2655,7 @@ class TestHumanVisibleNotifications:
             tool_input={"cwd": str(temp_project["project_dir"])},
             store=store2,
         )
-        response = recover_unexported_plans(ctx2)
+        response = _recovery_response(ctx2)
 
         assert response is not None
         assert "systemMessage" in response
@@ -2917,7 +2925,7 @@ class TestAcceptedRejectedRouting:
             store=store2,
             permission_mode="plan",  # mode unchanged → Option 4
         )
-        recovery_result = recover_unexported_plans(ctx2)
+        recovery_result = _recovery_response(ctx2)
 
         direct_notes = [f for f in notes_dir.iterdir()
                         if f.is_file() and f.suffix == ".md"]
@@ -2975,7 +2983,7 @@ class TestAcceptedRejectedRouting:
             store=store2,
             permission_mode="default",  # Escape: mode reverted to default
         )
-        escape_result = recover_unexported_plans(ctx2)
+        escape_result = _recovery_response(ctx2)
 
         direct_notes = [f for f in notes_dir.iterdir()
                         if f.is_file() and f.suffix == ".md"]
@@ -3213,7 +3221,7 @@ class TestAcceptedRejectedRouting:
             store=store2,
             permission_mode="plan",  # Option 4: not accepted
         )
-        result = recover_unexported_plans(ctx2)
+        result = _recovery_response(ctx2)
 
         assert result is not None, "recovery must return a response"
         msg = result["systemMessage"]
@@ -3267,7 +3275,7 @@ class TestAcceptedRejectedRouting:
             permission_mode="default",  # as Claude Code actually sends in hook payload
             source="clear",             # ← the fix: Option 1 detection signal
         )
-        result = recover_unexported_plans(ctx2)
+        result = _recovery_response(ctx2)
 
         assert result is not None, (
             "recovery must return a response for Option 1 (source='clear'). "
@@ -3448,7 +3456,7 @@ class TestAcceptedRejectedRouting:
                 permission_mode="default",  # as Claude Code sends it at hook time
                 source="clear",            # primary Option 1 detection signal
             )
-            result = recover_unexported_plans(ctx2)
+            result = _recovery_response(ctx2)
 
             assert result is not None, "recovery must return a response for 2 plans"
             msg = result["systemMessage"]
@@ -3541,7 +3549,7 @@ class TestAcceptedRejectedRouting:
         PlanExport(ctx_exit, PlanExportConfig()).backup_to_rejected(plan, "plan")
 
         from autorun.plan_export import recover_unexported_plans, export_on_exit_plan_mode
-        recovery_result = recover_unexported_plans(ctx_recovery)
+        recovery_result = _recovery_response(ctx_recovery)
         assert recovery_result is not None, "Option 1 recovery must succeed"
         assert "Accepted:" in recovery_result["systemMessage"], (
             f"Recovery must route to notes/. Got: {recovery_result['systemMessage']!r}"
@@ -3716,7 +3724,7 @@ class TestAcceptedRejectedRouting:
                 tool_input={"cwd": str(project_dir)},
                 store=store2, permission_mode="default", source="startup",
             )
-            result = recover_unexported_plans(ctx2)
+            result = _recovery_response(ctx2)
 
             assert result is not None, "recovery must return response (Plan B is untracked)"
             msg = result["systemMessage"]
