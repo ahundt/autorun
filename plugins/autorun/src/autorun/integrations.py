@@ -397,9 +397,19 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
             continue
 
         # Normalize patterns (hookify compat: pattern or patterns)
-        patterns = fm.get("patterns") or [fm.get("pattern")]
-        if not patterns or not patterns[0]:
-            logger.warning(f"No patterns in {md_file}, skipping")
+        # A value of the wrong type would raise while a command is checked, and
+        # that failure lets the command through, past the built-in blocks too.
+        wrong = [key for key in ("name", "action", "redirect", "when", "event", "tool_matcher", "dedup_category")
+                 if not isinstance(fm.get(key), (str, type(None)))]
+        if wrong or not isinstance(fm.get("conditions") or [], list):
+            logger.warning(f"Skipping {md_file}: {', '.join(wrong) or 'conditions'} has the wrong type")
+            continue
+
+        # Either key takes one string or a list.
+        patterns = fm.get("patterns") or fm.get("pattern")
+        patterns = [patterns] if isinstance(patterns, str) else patterns
+        if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) and p for p in patterns):
+            logger.warning(f"No usable pattern in {md_file}, skipping: expected text or a list of text")
             continue
 
         # Skip if already seen (first file wins)
@@ -414,13 +424,13 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
         try:
             intg = Integration(
                 patterns=tuple(patterns),
-                action=fm.get("action", "block"),
+                action=fm.get("action") or "block",
                 message=body.strip(),
                 redirect=fm.get("redirect"),
-                when=fm.get("when", "always"),
-                event=fm.get("event", "bash"),
-                tool_matcher=fm.get("tool_matcher", "Bash"),
-                conditions=tuple(fm.get("conditions", [])),
+                when=fm.get("when") or "always",
+                event=fm.get("event") or "bash",
+                tool_matcher=fm.get("tool_matcher") or "Bash",
+                conditions=tuple(fm.get("conditions") or []),
                 name=fm.get("name", md_file.stem),
                 source="user",
                 dedup_category=fm.get("dedup_category") or None,

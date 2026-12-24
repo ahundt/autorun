@@ -151,14 +151,14 @@ Every command is `ar` plus one name, such as `/ar:status`. `/ar:help` lists ever
 
 The grammar is `ar:<command> [arguments]` everywhere; agents differ in which spellings reach autorun:
 
-| You type | Claude Code, Antigravity, Qwen Code | Pi, Prime Agent | Codex CLI | ForgeCode, OpenCode |
-|---|---|---|---|---|
-| `/ar:status` | runs, and appears in the slash menu | runs | never arrives | never arrives |
-| `ar:status`, `ar status`, `ar-status` | runs | runs | runs | never arrives |
-| `/ar-status` | never arrives | runs | never arrives | runs, for the installed files named below |
-| `ar:task-status`, `ar:task-ignore`, under any prefix above | runs as `ar:task status` and `ar:task ignore` | same | same | never arrives |
+| You type | Claude Code, Antigravity, Qwen Code | Pi, Prime Agent | Codex CLI | OpenCode | ForgeCode |
+|---|---|---|---|---|---|
+| `/ar:status` | runs, and appears in the slash menu | runs | never arrives | runs | never arrives |
+| `ar:status`, `ar status`, `ar-status` | runs | runs | runs | runs | never arrives |
+| `/ar-status` | never arrives | runs | never arrives | runs | runs, for the installed files named below |
+| `ar:task-status`, `ar:task-ignore`, under any prefix above | runs as `ar:task status` and `ar:task ignore` | same | same | same | never arrives |
 
-"Never arrives" means the agent handles the text itself. Codex keeps the slash menu closed; Claude Code and Qwen Code answer "Unknown skill" or "Unknown command"; ForgeCode sends autorun no events. On ForgeCode and OpenCode the installed files `ar-go`, `ar-status`, `ar-file`, `ar-commit`, and `ar-philosophy` are the commands.
+"Never arrives" means the agent handles the text itself. Codex keeps the slash menu closed; Claude Code and Qwen Code answer "Unknown skill" or "Unknown command"; ForgeCode sends autorun no events. On ForgeCode the installed files `ar-go`, `ar-status`, `ar-file`, `ar-commit`, and `ar-philosophy` are the only commands. OpenCode lists the same five in its slash menu and passes any other spelling to autorun as a prompt.
 
 Replies use each agent's spelling: `/ar:` on Claude Code, Gemini CLI, Qwen Code, and Antigravity, `/ar ` on Pi, `ar:` on Codex, and `/ar-` on ForgeCode and OpenCode.
 
@@ -368,13 +368,13 @@ Settings live in `~/.autorun/task-lifecycle.config.json`. [docs/TASK_TRACKING.md
 | `/ar:cache` | notify before a prompt cache expires; hold or warn before a prompt re-writes an expired one (options below) |
 | `/ar:restart-daemon` | restart the daemon for this install |
 
-`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex; for Pi print mode, `/ar cache global on`) makes them hold under the same lifetime rules. Gemini CLI, Qwen Code, Antigravity and OpenCode also warn until `/ar:cache on`; Qwen Code and Antigravity then need the lifetime too, for example `/ar:cache set age 1h`. When the lifetime is a guess, autorun holds only after twice that time: after 2 idle hours on OpenAI models and 1 idle hour in Gemini CLI. In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
+`/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex; for Pi print mode, `/ar cache global on`) makes them hold under the same lifetime rules. Gemini CLI, Qwen Code, Antigravity and OpenCode also warn until `/ar:cache on`; Qwen Code, Antigravity, and OpenCode on non-OpenAI models then need the lifetime too, for example `/ar:cache set age 1h`. When the lifetime is a guess, autorun holds only after twice that time: after 2 idle hours on OpenAI models and 1 idle hour in Gemini CLI. In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
 
 Send the same text again to proceed once, or run `/ar:cache ok`, which sends the held prompt in its own request (on Claude Code a slash command is itself a model request).
 
 1. `on` makes the session hold where the harness supports it. `warn` shows a notice and sends the prompt; `off` stops the check without turning off prompt caching. Each takes `[5m|1h|perm]`; `global off` applies unless the session has its own setting.
 2. `set expired-min-tokens <tokens>` sets the floor.
-3. About 10 minutes before the cache of an idle session that large expires, a desktop notification (macOS, or Linux with `notify-send`) says to run `/compact` while it is still cheap. `set notify-before 20m` changes the time; `set notify-before off` stops it. autorun does not compact for you.
+3. About 10 minutes before the cache of an idle session that large expires, a desktop notification (macOS, or Linux with `notify-send`) says to run `/compact` (`/compress` in Gemini CLI and Qwen Code) while it is still cheap. A cache that lasts no longer than that, such as a 5-minute one, gets none. `set notify-before 20m` changes the time; `set notify-before off` stops it. autorun does not compact for you.
 4. Optional tool-time thresholds: `set ratio|read|age <value>` (tokens `50k`, `.5M`; `85%`; `5m`, `2h30m`), `ok [5m|N|perm]`, `no`, and `global <subcommand>`. Details: [commands/cache.md](plugins/autorun/commands/cache.md).
 
 ## Run and control many sessions with byobu

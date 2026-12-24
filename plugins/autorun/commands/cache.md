@@ -92,14 +92,16 @@ Prompt cache expires in about 9 min
 my-project (claude, 257k tokens): run /compact now to avoid re-sending it all. Stop these: /ar:cache set notify-before off
 ```
 
-You run `/compact` yourself; autorun does not start it. Each response gets at
-most one notification, checked once a minute. A session gets one only when all
-of these hold:
+You run `/compact` (`/compress` in Gemini CLI and Qwen Code) yourself;
+autorun does not start it. Each response gets at most one notification, and
+autorun checks once a minute, so a changed setting counts from the next check.
+A session gets one only when all of these hold:
 
 1. You have typed in it since the daemon started, it is still open, and it is
    waiting for you.
 2. Its context is at or above the same 200,000-token floor as the hold.
-3. Its cache lasts longer than the notice time. A 5-minute cache gets none.
+3. Its cache lasts longer than the notice time, so a 5-minute cache gets none
+   at the default 10 minutes.
 4. `/ar:cache off` is not in force. `warn` keeps the notification.
 
 ```
@@ -112,7 +114,8 @@ of these hold:
 default (600; 0 for none). macOS uses `osascript`, and the first one may need
 permission in System Settings, Notifications (listed as Script Editor). Linux
 needs `notify-send`. Windows shows none. Where the record states no cache
-lifetime, the time is the same guess the checks below use. A harness that runs
+lifetime, autorun uses your `/ar:cache set age <duration>`, else the lifetime
+assumed for that harness (see [Where it applies](#where-it-applies)). A harness that runs
 its hooks from a process that exits with them looks closed, so it gets none.
 
 ## What proceeding costs

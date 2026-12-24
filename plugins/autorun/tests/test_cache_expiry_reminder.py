@@ -60,19 +60,21 @@ class Desk:
         self.daemon = core.AutorunDaemon(core.app)
         self.id = f"reminder-{uuid.uuid4().hex[:10]}"
 
-    def hook(self, event, session_id=None, **fields):
+    def hook(self, event, session_id=None, response=None, **fields):
         fields.setdefault("cli_type", "claude")
         fields.setdefault("transcript_path", str(IDLE_30M_OF_1H))
         fields.setdefault("harness_pid", os.getpid())
         ctx = core.EventContext(session_id=session_id or self.id, event=event, store=self.daemon.store,
                                 cwd="/work/my-project", **fields)
-        self.daemon._note_idle_session(ctx)
+        self.daemon._note_idle_session(ctx, response)
 
-    def command(self, text):
-        ctx = core.EventContext(session_id=self.id, event="UserPromptSubmit", prompt=text, cli_type="claude",
+    def command(self, text, cli_type="claude"):
+        ctx = core.EventContext(session_id=self.id, event="UserPromptSubmit", prompt=text, cli_type=cli_type,
                                 store=self.daemon.store)
         reply = str(core.app.dispatch(ctx))
         self.daemon._note_idle_session(ctx)
+        if cli_type == "claude":  # the command was itself a model turn
+            self.hook("Stop")
         return reply
 
     def go_idle(self, **fields):
@@ -106,7 +108,6 @@ def desk(tmp_path, monkeypatch):
     session_manager._reset_for_testing()
     clock, shown = _Clock(), []
     monkeypatch.setattr(cache_guard, "time", clock)
-    monkeypatch.setattr(reminder, "time", clock)
     monkeypatch.setattr(reminder, "notify_desktop", lambda title, body: shown.append((title, body)))
     yield Desk(clock, shown)
     session_manager._reset_for_testing()
@@ -143,10 +144,54 @@ def test_activity_ends_the_wait(desk, event, fields):
     assert desk.tick_at(21) == 0
 
 
-def test_an_autorun_command_does_not_end_the_wait(desk):
-    desk.go_idle()
-    desk.hook("UserPromptSubmit", prompt="/ar:status")
+def test_a_command_answered_without_the_model_does_not_end_the_wait(desk):
+    desk.go_idle(cli_type="codex")
+    desk.hook("UserPromptSubmit", prompt="ar:status", cli_type="codex")
     assert desk.tick_at(21) == 1
+
+
+@pytest.mark.parametrize("cli_type, prompt", [
+    ("claude", "/ar:go refactor the parser"),
+    ("claude", "/ar:status"),
+    ("codex", "ar:go refactor the parser"),
+])
+def test_a_command_the_model_answers_ends_the_wait(desk, cli_type, prompt):
+    desk.go_idle(cli_type=cli_type)
+    desk.hook("UserPromptSubmit", prompt=prompt, cli_type=cli_type)
+    assert desk.tick_at(21) == 0
+
+
+@pytest.mark.parametrize("still_working", [
+    {"response": {"decision": "block", "reason": "tasks remain"}},
+    {"fully_idle": False, "cli_type": "antigravity"},
+])
+def test_a_stop_that_leaves_the_agent_working_starts_no_wait(desk, still_working):
+    desk.hook("UserPromptSubmit", prompt="fix the parser")
+    desk.hook("Stop", **still_working)
+    assert desk.tick_at(21) == 0
+
+
+def test_a_second_stop_for_the_same_response_does_not_notify_again(desk):
+    desk.go_idle()
+    assert desk.tick_at(21) == 1
+    desk.go_idle()  # a prompt cancelled before any response
+    assert desk.tick_at(22) == 1
+
+
+@pytest.mark.parametrize("before, change, minute", [
+    (None, "set notify-before 25m", 6),
+    ("off", "on", 21),
+    ("set expired-min-tokens 300k", "set expired-min-tokens 100k", 21),
+])
+def test_a_setting_changed_while_idle_counts_from_the_next_tick(desk, before, change, minute):
+    if before:
+        desk.command(f"/ar:cache {before}")
+    desk.go_idle(cli_type="claude")
+    assert desk.tick_at(1) == 0
+    ctx = core.EventContext(session_id=desk.id, event="UserPromptSubmit", prompt=f"/ar:cache {change}",
+                            cli_type="claude", store=desk.daemon.store)
+    core.app.dispatch(ctx)  # from outside the session, as a global setting would be
+    assert desk.tick_at(minute) == 1
 
 
 def test_a_subagents_event_does_not_end_the_wait(desk):
@@ -155,9 +200,10 @@ def test_a_subagents_event_does_not_end_the_wait(desk):
     assert desk.tick_at(21) == 1
 
 
-def test_clear_ends_the_wait_of_the_conversation_it_replaced(desk):
+@pytest.mark.parametrize("source", ["clear", "resume"])
+def test_switching_conversations_ends_the_wait_of_the_one_left(desk, source):
     desk.go_idle()
-    desk.hook("SessionStart", session_id="after-clear", source="clear")
+    desk.hook("SessionStart", session_id="another", source=source)
     assert desk.tick_at(21) == 0
 
 

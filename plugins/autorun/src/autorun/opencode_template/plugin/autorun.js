@@ -348,6 +348,11 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
         const sessionID = properties.sessionID ?? properties.id ?? properties.info?.id
         if (sessionID) promptAuthors.delete(String(sessionID))
         if (sessionID) toolNotices.delete(sessionID)
+        if (sessionID) await bridge.askDaemon({
+          hook_event_name: "SessionEnd",
+          session_id: String(sessionID),
+          cwd: String(directory ?? ""),
+        })
         return
       }
       if (event?.type === "session.idle") {

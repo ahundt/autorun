@@ -603,8 +603,10 @@ def test_compaction_with_open_tasks_still_shows_the_rules_again():
         ("git", "block", "git status", "deny", "PROJECT RULE"),
         ("git", "warn", "git status", None, "PROJECT RULE"),
         ("rm", "warn", "rm important.txt", "deny", "trash"),
+        ("[rm, rm --a-longer-pattern-sorts-first]", "warn", "rm important.txt", "deny", "trash"),
     ],
-    ids=["project-block-beats-built-in-warning", "project-warning-replaces-it", "project-warning-cannot-weaken-a-guard"],
+    ids=["project-block-beats-built-in-warning", "project-warning-replaces-it", "project-warning-cannot-weaken-a-guard",
+         "nor-by-listing-a-longer-pattern-beside-it"],
 )
 def test_project_rule_for_a_built_in_pattern(tmp_path, pattern, action, command, decision, text):
     (tmp_path / ".git").mkdir()
@@ -615,6 +617,30 @@ def test_project_rule_for_a_built_in_pattern(tmp_path, pattern, action, command,
     output = _backend_session("claude", cwd=str(tmp_path))(command)["hookSpecificOutput"]
     assert output.get("permissionDecision") == decision
     assert text in (output.get("permissionDecisionReason") or output["additionalContext"])
+
+
+def test_a_users_own_block_is_not_repeated_by_the_built_in_one():
+    bash = _backend_session("claude")
+    bash.dispatch("UserPromptSubmit", prompt="/ar:no rm")
+    reason = bash("rm important.txt")["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason.count("To allow") == 1, reason
+
+
+@pytest.mark.parametrize("header", [
+    "pattern: [curl, wget]", "patterns: curl", "pattern: 7", "patterns: [curl, 7]", "patterns: {curl: 1}",
+    *(f"pattern: rm\n{key}: [Bash]" for key in (
+        "tool_matcher", "event", "when", "redirect", "dedup_category", "name")),
+    "pattern: rm\nconditions: 7", "pattern: rm\nconditions: [7]", "pattern: rm\ntool_matcher:", "pattern: rm\nevent:",
+])
+def test_no_spelling_of_a_rule_files_pattern_turns_the_guards_off(tmp_path, header):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude" / "autorun.mine.local.md").write_text(
+        f"---\n{header}\naction: block\n---\nPROJECT RULE\n", encoding="utf-8")
+    bash = _backend_session("claude", cwd=str(tmp_path))
+    assert bash("rm important.txt")["hookSpecificOutput"]["permissionDecision"] == "deny"
+    if header in ("pattern: [curl, wget]", "patterns: curl"):
+        assert "PROJECT RULE" in str(bash("curl example.com"))
 
 
 def test_only_a_grant_skips_claude_codes_permission_prompt():

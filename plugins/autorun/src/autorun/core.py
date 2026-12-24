@@ -3741,18 +3741,24 @@ class AutorunDaemon:
         tasks = TaskLifecycle(ctx=ctx).tasks
         return [tasks[task_id] for task_id in task_ids if task_id in tasks]
 
-    def _note_idle_session(self, ctx: EventContext) -> None:
+    def _note_idle_session(self, ctx: EventContext, response: "dict | None" = None) -> None:
         """Track which sessions sit idle, for the notice before their cache expires."""
         try:
             if self._idle_sessions is None:
                 from .cache_expiry_reminder import IdleSessions
 
                 self._idle_sessions = IdleSessions()
-            is_command = (
-                ctx.event == "UserPromptSubmit"
-                and self.app._find_command((ctx.prompt or "").strip(), ctx.cli_type) is not None
+            match = (
+                self.app._find_command((ctx.prompt or "").strip(), ctx.cli_type)
+                if ctx.event == "UserPromptSubmit" else None
             )
-            self._idle_sessions.observe(ctx, is_command=is_command)
+            self._idle_sessions.observe(
+                ctx,
+                # Claude Code sends every slash command to the model; a Stop follows.
+                starts_no_turn=match is not None and not match.starts_agent_turn and ctx.cli_type != "claude",
+                still_working=ctx.fully_idle is False
+                or (response or {}).get("decision") in ("block", "deny", "continue"),
+            )
         except Exception as exc:
             # A reminder must never cost the hook its answer.
             logger.warning("Idle session not tracked: %s", exc)
@@ -3922,7 +3928,7 @@ class AutorunDaemon:
                 )
             else:
                 response = await self._dispatch_with_timeout(ctx, cli_type)
-                self._note_idle_session(ctx)
+                self._note_idle_session(ctx, response)
             task_platform = platform_for(cli_type)
             if (
                 task_operations

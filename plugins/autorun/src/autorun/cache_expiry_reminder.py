@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from collections import OrderedDict
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Callable
@@ -23,6 +22,7 @@ from .logging_utils import get_logger
 from .platforms import format_commands_for_cli
 
 if TYPE_CHECKING:
+    from .cache_guard import UsageReading
     from .core import EventContext
 
 logger = get_logger(__name__)
@@ -32,7 +32,10 @@ _COMPACT_COMMANDS = {"gemini": "/compress", "qwen": "/compress"}
 
 
 class IdleSessions:
-    """Sessions waiting for their user, and when each needs its notification.
+    """Sessions waiting for their user, looked at again on every watchdog tick.
+
+    Nothing is scheduled ahead: a setting changed while a session is idle
+    must count from the next tick.
 
     shortcut: in memory only, so a daemon restart forgets the sessions that
     are idle at that moment; persist if restarts become routine.
@@ -40,31 +43,35 @@ class IdleSessions:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # session id -> (its Stop context, wall-clock time to look at it again)
-        self._idle: "OrderedDict[str, tuple[EventContext, float]]" = OrderedDict()
+        self._idle: "OrderedDict[str, EventContext]" = OrderedDict()  # session id -> its Stop
         # Sessions a person has typed in. One driven only by other agents or a
         # schedule has nobody to run /compact.
         self._typed_in: "OrderedDict[str, None]" = OrderedDict()
+        # session id -> time of the response already notified about
+        self._notified: "OrderedDict[str, float | None]" = OrderedDict()
 
-    def observe(self, ctx: EventContext, *, is_command: bool) -> None:
-        """Start the wait at Stop; end it when the session does anything else."""
+    def observe(self, ctx: EventContext, *, starts_no_turn: bool = False, still_working: bool = False) -> None:
+        """Start the wait at Stop; end it when the session does anything else.
+
+        ``starts_no_turn``: a prompt autorun answered without the model.
+        ``still_working``: a Stop that was blocked, or has background work.
+        """
         if ctx.agent_id:
             return  # a subagent's event says nothing about the conversation
         sid = ctx.session_id
         with self._lock:
-            if ctx.event == "UserPromptSubmit":
-                if resolve_prompt_author(ctx) == "user":
-                    self._keep_newest(self._typed_in, sid, None)
-                if is_command:
-                    return  # answered without the model on most harnesses
-            if ctx.event == "Stop" and sid in self._typed_in:
-                self._keep_newest(self._idle, sid, (ctx, 0.0))
+            if ctx.event == "UserPromptSubmit" and resolve_prompt_author(ctx) == "user":
+                self._keep_newest(self._typed_in, sid, None)
+            if starts_no_turn:
+                return
+            if ctx.event == "Stop" and sid in self._typed_in and not still_working:
+                self._keep_newest(self._idle, sid, ctx)
                 return
             self._idle.pop(sid, None)
-            if ctx.event == "SessionStart" and ctx.source == "clear" and ctx.harness_pid:
-                # /clear starts a new id in the same process; the old
-                # conversation is no longer on screen.
-                for other, (old, _) in list(self._idle.items()):
+            if ctx.event == "SessionStart" and ctx.cli_type == "claude" and ctx.harness_pid:
+                # /clear and /resume change the conversation in the same
+                # process, and Claude Code sends autorun no SessionEnd.
+                for other, old in list(self._idle.items()):
                     if old.harness_pid == ctx.harness_pid and old.cli_type == "claude":
                         del self._idle[other]
 
@@ -76,50 +83,41 @@ class IdleSessions:
             kept.popitem(last=False)
 
     def notify_due(self, pid_exists: Callable[[int], bool]) -> None:
-        """Notify for each session whose cache is about to expire, once per response."""
-        now = time.time()
+        """Notify for each idle session whose cache is about to expire, once per response."""
         with self._lock:
-            due = [(sid, ctx) for sid, (ctx, at) in self._idle.items() if at <= now]
-        for sid, ctx in due:
+            idle = list(self._idle.items())
+        for sid, ctx in idle:
             try:
-                look_again = self._check(ctx, pid_exists)
+                # A closed session has nothing to compact. A harness whose hooks
+                # run under a short-lived process looks closed too: no notice.
+                closed = bool(ctx.harness_pid) and not pid_exists(ctx.harness_pid)
+                upcoming = None if closed else CacheGuard.from_ctx(ctx).upcoming_expiry(ctx)
             except Exception as exc:
                 logger.warning("Cache expiry reminder skipped for %s: %s", sid, exc)
-                look_again = None
+                continue
             with self._lock:
-                current = self._idle.get(sid)
-                if current is None or current[0] is not ctx:
+                if self._idle.get(sid) is not ctx:
                     continue  # the session moved on meanwhile
-                if look_again is None:
+                if closed:
                     del self._idle[sid]
-                else:
-                    self._idle[sid] = (ctx, now + look_again)
+                if upcoming is None or upcoming[0].responded_at == self._notified.get(sid):
+                    continue
+                self._keep_newest(self._notified, sid, upcoming[0].responded_at)
+            _notify(ctx, *upcoming)
 
-    @staticmethod
-    def _check(ctx: EventContext, pid_exists: Callable[[int], bool]) -> "float | None":
-        """Seconds until the next look, or None when this wait is over."""
-        # A closed session has nothing to compact. A harness whose hooks run
-        # under a short-lived process looks closed too and gets no notice.
-        if ctx.harness_pid and not pid_exists(ctx.harness_pid):
-            return None
-        upcoming = CacheGuard.from_ctx(ctx).upcoming_expiry(ctx)
-        if upcoming is None:
-            return None
-        usage, left, lead = upcoming
-        if left > lead:
-            return left - lead
-        minutes = max(1, round(left / 60))
-        where = PurePath(ctx.cwd).name if ctx.cwd else ctx.cli_type
-        compact = _COMPACT_COMMANDS.get(ctx.cli_type, "/compact")
-        notify_desktop(
-            f"Prompt cache expires in about {minutes} min",
-            format_commands_for_cli(
-                f"{where} ({ctx.cli_type}, {token_words(usage.total_input_tokens or 0)} tokens): run {compact}"
-                " now to avoid re-sending it all. Stop these: /ar:cache set notify-before off",
-                ctx.cli_type,
-            ),
-        )
-        return None
+
+def _notify(ctx: EventContext, usage: UsageReading, seconds_left: float) -> None:
+    minutes = max(1, round(seconds_left / 60))
+    where = PurePath(ctx.cwd or "").name or "session"
+    compact = _COMPACT_COMMANDS.get(ctx.cli_type, "/compact")
+    notify_desktop(
+        f"Prompt cache expires in about {minutes} min",
+        format_commands_for_cli(
+            f"{where} ({ctx.cli_type}, {token_words(usage.total_input_tokens or 0)} tokens): run {compact}"
+            " now to avoid re-sending it all. Stop these: /ar:cache set notify-before off",
+            ctx.cli_type,
+        ),
+    )
 
 
 def notify_desktop(title: str, body: str) -> bool:

@@ -1541,6 +1541,7 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
                 deny_parts.append(suggestion)
 
     # User files + Python defaults (deny or warn per action field)
+    denied = set(seen)  # patterns whose block is already reported
     try:
         for intg in load_all_integrations(ctx.cwd):  # O(1) cached per project
             # Check event type (bash/file/stop/all)
@@ -1592,8 +1593,12 @@ def _check_blocked_command_input(ctx: EventContext) -> Optional[Dict]:
                         action = intg.action_for_cli(ctx.cli_type)
                         decision = "warn" if action == "warn" else "deny"
                         key = pattern  # dedup by pattern string only (see TIER 2 comment above)
-                        if key not in seen:
+                        # A warning never hides a block for the same pattern,
+                        # even from a rule that sorts first by a longer pattern.
+                        if key not in seen or (decision == "deny" and key not in denied):
                             seen.add(key)
+                            if decision == "deny":
+                                denied.add(key)
                             msg = format_suggestion(intg.message_for_cli(ctx.cli_type), ctx.cli_type)
                             redirect = intg.redirect_for_cli(ctx.cli_type)
                             # Substitute from the matched command's own argv, never

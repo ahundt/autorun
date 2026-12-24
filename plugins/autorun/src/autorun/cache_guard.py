@@ -880,11 +880,11 @@ class CacheGuard:
             return usage, "notice", can_hold and default_warn
         return usage, "hold", False
 
-    def upcoming_expiry(self, ctx: EventContext) -> "tuple[UsageReading, float, float] | None":
-        """(reading, seconds left, notice lead) while a large cache is still alive.
+    def upcoming_expiry(self, ctx: EventContext) -> "tuple[UsageReading, float] | None":
+        """(reading, seconds left) once a large cache is within its notice time.
 
-        None when there is nothing to warn about: the checks or the notice are
-        off, no large cache, a lifetime no longer than the lead, or expired.
+        None otherwise: the checks or the notice are off, no large cache, a
+        lifetime no longer than the notice time, too early, or expired.
         """
         lead = _notify_before_seconds(self.config)
         entry = _effective_entry(_read_toggle_from_ctx(ctx, self.session_id))
@@ -892,9 +892,9 @@ class CacheGuard:
             return None
         usage = self._read_usage(ctx, fresh=True)
         left = seconds_until_expiry(usage, self.config)
-        if left is None or left <= 0 or _expiry_lifetime(usage, self.config)[0] <= lead:
+        if left is None or not 0 < left <= lead or _expiry_lifetime(usage, self.config)[0] <= lead:
             return None
-        return usage, left, lead
+        return usage, left
 
     def _passes_held_text(self, ctx: EventContext, event: str, digest: str, usage: UsageReading) -> bool:
         """True when the user already chose to pay for this text in this expiry.
