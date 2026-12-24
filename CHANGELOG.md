@@ -12,22 +12,25 @@ marketplace itself carries a separate `version` field.
 The git commit reminder, which printed on nearly every git command, now shows on
 a session's first git command, on every 50th after that, and again after a
 compaction. `/ar:git-commit-reminder off` stops it. `/ar:cache on` can now hold a
-prompt in Gemini CLI, Qwen Code, Antigravity and OpenCode, which could only warn.
+prompt (stop it until you send it again) in Gemini CLI, Qwen Code, Antigravity and
+OpenCode, which could only warn when a prompt would re-send an expired cache.
 Warnings and task reminders that some coding CLIs dropped now reach the model,
 and the `/ar:cache` cost warning goes only to you. A desktop notification tells
 you to compact a large idle session shortly before its prompt cache expires.
 
 ### Upgrading from 1.0.0rc6
 
+These apply whichever way you upgrade:
+
 1. If you turned holding on, with `/ar:cache on`, `/ar:cache global on`, or
    `"cache_guard_expired_prompt_action": "block"` in
    `~/.autorun/autorun.config.json`, then Gemini CLI, Qwen Code, Antigravity and
-   OpenCode can now hold a prompt (Changed item 2). Send it again to proceed. To
-   get only warnings in a session, run `/ar:cache warn` there.
-2. If you have a rule file (`.claude/autorun.*.local.md`) for a command that has
-   a built-in warning, such as `git`, the file now takes effect. With
-   `action: block`, autorun starts blocking those commands. Edit or delete the
-   file if you do not want that.
+   OpenCode can now hold a prompt (Changed item 2). To get only warnings in a
+   session, run `/ar:cache warn` there.
+2. If you have a rule file (`.claude/autorun.*.local.md`, read in every CLI) for
+   a command that has a built-in warning, such as `git`, the file now takes
+   effect. With `action: block`, autorun starts blocking those commands. Edit or
+   delete the file if you do not want that.
 3. The repeat limit on warnings now counts matching commands instead of seconds,
    and seconds cannot be converted to a count, so the old setting names do
    nothing. A rule file that sets `dedup_category` keeps working and repeats its
@@ -38,24 +41,26 @@ you to compact a large idle session shortly before its prompt cache expires.
    | `~/.autorun/autorun.config.json` | `message_dedup_window_seconds` | `message_dedup_repeat_every_matches` |
    | rule file | `dedup_window_seconds` | `dedup_repeat_every_matches` |
 
-4. Claude Code may ask before git commands that ran without a prompt before
-   (Changed item 5). To let them run, add a rule such as `Bash(git commit:*)`
-   with Claude Code's `/permissions`.
+4. Claude Code may now ask for permission before git commands that it used to
+   run without asking (Changed item 5). To let them run, add a rule such as
+   `Bash(git commit:*)` with Claude Code's `/permissions`.
 
 ### Added
 
 1. `/ar:git-commit-reminder` controls the git commit reminder from the prompt:
    `off` stops it, `on` turns it back on, and a count such as `200` shows it
    every 200 git commands. Each applies to the current session, or to every
-   session with `--global`. The reminder itself now names the command. The model
-   cannot run it, and it does not change which git commands are blocked.
+   session with `--global` first: `/ar:git-commit-reminder --global off`. The
+   reminder itself now names the command. The model cannot run it, and it does
+   not change which git commands are blocked.
 2. About 10 minutes before the prompt cache of an idle session with 200,000
    tokens or more expires, a desktop notification on macOS, or on Linux with
    `notify-send`, tells you to run `/compact` while that is still cheap. autorun
    does not compact for you. `/ar:cache set notify-before 20m` changes the time
    and `/ar:cache set notify-before off` stops it, in that session;
    `/ar:cache global set notify-before off` covers every session without its own
-   setting. A 5-minute cache gets no notification. Details:
+   setting. A cache that lasts no longer than the notice time, such as a 5-minute
+   one by default, gets no notification. Details:
    [cache.md, Before it
    expires](https://github.com/ahundt/autorun/blob/main/plugins/autorun/commands/cache.md#before-it-expires).
 
@@ -65,14 +70,15 @@ you to compact a large idle session shortly before its prompt cache expires.
    50th after that, and again on the first git command after a compaction. In
    1.0.0rc6 it was skipped only within 3 seconds of the last copy. Its text now
    starts "Git commit reminder" instead of "Git commit rules".
-2. After `/ar:cache on` in a session, Gemini CLI, Qwen Code, Antigravity and
-   OpenCode hold a prompt that would re-send an expired cache of 200,000 tokens
-   or more (the default minimum). Without it they still warn. A
-   hold needs to know how long the cache lasts, which none of the four records:
-   set it, for example with `/ar:cache set age 1h`. If you do not, Gemini CLI
-   holds after 1 idle hour and OpenCode holds after 2 idle hours on OpenAI
-   models. Qwen Code, Antigravity, and OpenCode on other models keep warning.
-   OpenCode shows the reason and puts your text back in the input. Details:
+2. With holding turned on (`/ar:cache on`, `/ar:cache global on`, or the config
+   file), Gemini CLI, Qwen Code, Antigravity and OpenCode hold a prompt that would
+   re-send an expired cache of 200,000 tokens or more (the default minimum). With
+   holding off, the default there, they still only warn. To send a held prompt,
+   send the same text again; OpenCode puts it back in the input for you. None of
+   the four records how long its cache lasts, so set it, for example with
+   `/ar:cache set age 1h`. If you do not, Gemini CLI holds after 1 idle hour and
+   OpenCode after 2 idle hours on OpenAI models, while Qwen Code, Antigravity, and
+   OpenCode on other models only warn. Details:
    [cache.md, Where it
    applies](https://github.com/ahundt/autorun/blob/main/plugins/autorun/commands/cache.md#where-it-applies).
 3. A rule file for a command that has a built-in warning now replaces that
@@ -81,12 +87,13 @@ you to compact a large idle session shortly before its prompt cache expires.
 4. `/ar:reload` also rereads `~/.autorun/autorun.config.json`, which used to need
    `/ar:restart-daemon`. Timeouts and the daemon's memory and log limits still
    need that restart. The model can no longer run `/ar:reload`, because the file
-   can loosen guards.
+   can loosen autorun's safety guards.
 5. In Claude Code, a warning from autorun no longer approves the tool call. The
-   git commit reminder, a task reminder, and the notice that autorun is degraded
-   each made Claude Code skip its own permission prompt, for example for
-   `git commit`. Claude Code now asks wherever your permission mode and rules
-   say it should. An `/ar:ok` grant still approves the command you name.
+   git commit reminder, a task reminder, and the notice that autorun is not
+   working fully each made Claude Code skip its own permission prompt, for
+   example for `git commit`. Claude Code now asks wherever your permission mode
+   and rules say it should. An `/ar:ok` grant still approves the command you
+   name.
 
 ### Fixed
 
@@ -94,7 +101,8 @@ you to compact a large idle session shortly before its prompt cache expires.
    Claude Code and Qwen Code only you saw them, and Pi, Prime Agent and OpenCode
    showed them to no one. The model now gets them in all five, which uses
    tokens. A warning from your own rule file is sent on every match unless the
-   file limits it with `dedup_category: integration_warning`.
+   file sets `dedup_category`, for example `dedup_category: integration_warning`,
+   which limits it to every 50th match.
 2. When a session resumed or was compacted in Claude Code, Codex, Gemini CLI or
    Qwen Code, only you saw the list of unfinished tasks. The model now gets it
    too.
@@ -103,24 +111,25 @@ you to compact a large idle session shortly before its prompt cache expires.
    and before the next model call in Antigravity.
 4. Pi, Prime Agent, OpenCode and Antigravity put the `/ar:cache` cost warning in
    the model's context. Now only you see it.
-5. `/ar:cache ok` with a prompt held sends that prompt. An invalid one, such as
-   `/ar:cache ok 0`, sent it too; now it reports the error and keeps the prompt
+5. `/ar:cache ok` sends the held prompt. A mistyped command such as
+   `/ar:cache ok 0` sent it too. Now it reports the error and the prompt stays
    held.
 6. Setting one `/ar:cache` threshold in a session copied the global ones into
    that session, so later global changes had no effect there. Now it stores only
    the one you set. A session that already has the copies keeps them.
-7. A denial or an `Allowed 'git push'` notice reprinted the git commit reminder
-   each time. It no longer does.
+7. Each time autorun blocked a git command or printed an `Allowed 'git push'`
+   notice, it repeated the git commit reminder. It no longer does.
 8. When autorun recovered a plan at session start, the list of unfinished tasks
    was not shown. Both now appear.
-9. The list of unfinished tasks that autorun repeats after it blocks a stop could
-   name tasks finished since then. It now lists only unfinished ones.
-10. One invalid value in `task-lifecycle.config.json`, such as
+9. When autorun keeps the agent working because tasks are unfinished, the task
+   list it repeats could name tasks finished since the first copy. It now lists
+   only unfinished ones.
+10. One invalid value in `~/.autorun/task-lifecycle.config.json`, such as
     `"task_pause_default_ttl_seconds": 0`, reset every setting in the file, which
     turned task tracking back on for someone who had set `"enabled": false`. Now
     only the invalid setting falls back to its default.
-11. OpenCode did not show the notice autorun gives when it lets a session stop,
-    for example after repeated blocked stops. It now does.
+11. OpenCode did not show autorun's notice when it lets the agent stop with tasks
+    unfinished, for example after blocking several stops in a row. It now does.
 12. After a resume or a compaction, a task warning could read "0+ tool calls
     without a task update". It now says "your task list needs an update".
 
@@ -133,7 +142,8 @@ you to compact a large idle session shortly before its prompt cache expires.
    "Unexpected server error", so the plugin sends the reason 400 ms later, which
    replaces that message.
 3. Antigravity's `PostToolUse` hook can only overwrite a tool's result, and not
-   every release passes the hook that result. autorun queues the text and adds
+   every release passes the hook that result. autorun queues the task reminder or
+   other text and adds
    it through `injectSteps` at the next `PreInvocation`.
 
 ## [1.0.0rc6] - 2026-12-19
