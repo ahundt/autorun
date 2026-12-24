@@ -365,7 +365,7 @@ Settings live in `~/.autorun/task-lifecycle.config.json`. [docs/TASK_TRACKING.md
 | `/ar:commit` | the 17-step commit process: `<files>:` or `type(scope):` subjects, concrete wording, a secrets check |
 | `/ar:philosophy` | 17 system design principles, such as "Automatic and Correct" and "One Problem, One Solution" |
 | `/ar:tmux` | list the AI coding sessions in your tmux panes and type text into the sessions you name ([docs/TMUX.md](docs/TMUX.md), [CLI Reference](#cli-reference)) |
-| `/ar:cache` | hold or warn before a prompt re-writes an expired prompt cache (options below) |
+| `/ar:cache` | notify before a prompt cache expires; hold or warn before a prompt re-writes an expired one (options below) |
 | `/ar:restart-daemon` | restart the daemon for this install |
 
 `/ar:cache` checks expired prompt caches of 200,000 tokens or more. The Claude Code terminal, the Claude desktop app and T3 Code's Claude sessions hold by default. The Pi and Prime Agent (below 0.10.0) terminal UI holds once it knows the cache lifetime: one you set with `/ar cache set age`, or, for OpenAI models, an assumed 1 hour that holds after 2 idle hours; otherwise it warns. In Claude and Codex sessions, prompts T3 Code marks as sent by another agent or a scheduled task are never checked, nor are Pi prompts sent over RPC or by an extension. Pi puts a held prompt back in its editor, so Enter resends it. Other entrypoints (such as the Claude Agent SDK and Pi print mode) and Codex warn; `/ar:cache on` (`ar:cache on` in Codex; for Pi print mode, `/ar cache global on`) makes them hold under the same lifetime rules. Gemini CLI, Qwen Code, Antigravity and OpenCode also warn until `/ar:cache on`; Qwen Code and Antigravity then need the lifetime too, for example `/ar:cache set age 1h`. When the lifetime is a guess, autorun holds only after twice that time: after 2 idle hours on OpenAI models and 1 idle hour in Gemini CLI. In Claude Code a manual `/compact` on an expired cache is held too; run it again to proceed.
@@ -374,7 +374,8 @@ Send the same text again to proceed once, or run `/ar:cache ok`, which sends the
 
 1. `on` makes the session hold where the harness supports it. `warn` shows a notice and sends the prompt; `off` stops the check without turning off prompt caching. Each takes `[5m|1h|perm]`; `global off` applies unless the session has its own setting.
 2. `set expired-min-tokens <tokens>` sets the floor.
-3. Optional tool-time thresholds: `set ratio|read|age <value>` (tokens `50k`, `.5M`; `85%`; `5m`, `2h30m`), `ok [5m|N|perm]`, `no`, and `global <subcommand>`. Details: [commands/cache.md](plugins/autorun/commands/cache.md).
+3. About 10 minutes before the cache of an idle session that large expires, a desktop notification (macOS, or Linux with `notify-send`) says to run `/compact` while it is still cheap. `set notify-before 20m` changes the time; `set notify-before off` stops it. autorun does not compact for you.
+4. Optional tool-time thresholds: `set ratio|read|age <value>` (tokens `50k`, `.5M`; `85%`; `5m`, `2h30m`), `ok [5m|N|perm]`, `no`, and `global <subcommand>`. Details: [commands/cache.md](plugins/autorun/commands/cache.md).
 
 ## Run and control many sessions with byobu
 

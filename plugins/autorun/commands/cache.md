@@ -1,5 +1,5 @@
 ---
-description: Warn or stop before a prompt re-sends an expired prompt cache; optional tool-time cache thresholds
+description: Notify before a prompt cache expires, and warn or stop before a prompt re-sends an expired one; optional tool-time cache thresholds
 argument-hint: "[on|warn|off|set|ok|no|status] [args…]"
 ---
 
@@ -79,6 +79,41 @@ check resumes with the next response.
 In `autorun.config.json`, `cache_guard_expired_prompt_action` sets the
 default for sessions with no setting of their own: `block` (the default),
 `warn` or `off`. Any other value is logged and treated as `block`.
+
+## Before it expires
+
+Compacting while the cache is alive reads the old context at the cache-read
+price. After it expires, compacting pays for all of it again. So about 10
+minutes before the cache of an idle session expires, autorun shows a desktop
+notification:
+
+```
+Prompt cache expires in about 9 min
+my-project (claude, 257k tokens): run /compact now to avoid re-sending it all. Stop these: /ar:cache set notify-before off
+```
+
+You run `/compact` yourself; autorun does not start it. Each response gets at
+most one notification, checked once a minute. A session gets one only when all
+of these hold:
+
+1. You have typed in it since the daemon started, it is still open, and it is
+   waiting for you.
+2. Its context is at or above the same 200,000-token floor as the hold.
+3. Its cache lasts longer than the notice time. A 5-minute cache gets none.
+4. `/ar:cache off` is not in force. `warn` keeps the notification.
+
+```
+/ar:cache set notify-before 20m          # earlier, in this session
+/ar:cache set notify-before off          # none in this session
+/ar:cache global set notify-before off   # none in sessions without their own setting
+```
+
+`cache_guard_notify_before_expiry_seconds` in `autorun.config.json` sets the
+default (600; 0 for none). macOS uses `osascript`, and the first one may need
+permission in System Settings, Notifications (listed as Script Editor). Linux
+needs `notify-send`. Windows shows none. Where the record states no cache
+lifetime, the time is the same guess the checks below use. A harness that runs
+its hooks from a process that exits with them looks closed, so it gets none.
 
 ## What proceeding costs
 

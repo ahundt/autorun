@@ -276,6 +276,9 @@ class CacheGuardConfig:
     # Smallest context the prompt-time expiry check applies to; None reads
     # CONFIG cache_guard_expired_min_tokens. Not an axis: see _expired_trip.
     expired_min_tokens:    int   | None = None
+    # How long before expiry the desktop notification comes (cache_expiry_reminder.py);
+    # 0 = none, None reads CONFIG cache_guard_notify_before_expiry_seconds.
+    notify_before_seconds: float | None = None
 
     @classmethod
     def load(cls, session_id: str) -> "CacheGuardConfig":
@@ -706,6 +709,8 @@ _AXES: tuple[_Axis, ...] = (
 _AXES_SET_MAP: dict[str, _Axis] = {ax.set_key: ax for ax in _AXES if ax.set_key}
 # The prompt-time expiry check's context floor; a `set` key that is not an axis.
 _EXPIRED_MIN_TOKENS_KEY = "expired-min-tokens"
+# The desktop notification before expiry; also not an axis.
+_NOTIFY_BEFORE_KEY = "notify-before"
 
 
 def _expired_min_tokens(cfg: CacheGuardConfig) -> int:
@@ -713,24 +718,39 @@ def _expired_min_tokens(cfg: CacheGuardConfig) -> int:
     return CONFIG["cache_guard_expired_min_tokens"] if floor is None else floor
 
 
+def _notify_before_seconds(cfg: CacheGuardConfig) -> float:
+    lead = cfg.notify_before_seconds
+    return CONFIG["cache_guard_notify_before_expiry_seconds"] if lead is None else lead
+
+
 def _expired_trip(usage: Optional[UsageReading], cfg: CacheGuardConfig) -> bool:
     """True when the last response's cache has expired on a large context.
 
     Two measurements against each other, which an `_AXES` row (one field
-    against one threshold) cannot express. The lifetime is the one the
-    record wrote, else the user's `age`, else CONFIG's documented default
-    (`_expiry_lifetime`). Missing data never trips.
+    against one threshold) cannot express.
+    """
+    left = seconds_until_expiry(usage, cfg)
+    return left is not None and left < 0
+
+
+def seconds_until_expiry(usage: Optional[UsageReading], cfg: CacheGuardConfig) -> "float | None":
+    """Seconds until the last response's cache expires, negative once it has.
+
+    None when there is no large cache to lose: missing data, a context below
+    the floor, or no cached tokens. The lifetime is the one the record wrote,
+    else the user's `age`, else CONFIG's documented default
+    (`_expiry_lifetime`).
     """
     if usage is None or usage.cache_age_seconds is None or usage.total_input_tokens is None:
-        return False
+        return None
     lifetime, source = _expiry_lifetime(usage, cfg)
-    if lifetime is None:
-        return False
+    if lifetime is None or usage.total_input_tokens < _expired_min_tokens(cfg):
+        return None
     # A recorded lifetime comes from the row's own cache-write counts, so it
     # is evidence of a cache even when the aggregate fields are absent.
     if source != "record" and (usage.cache_read_tokens or 0) + (usage.cache_creation_tokens or 0) <= 0:
-        return False
-    return usage.cache_age_seconds > lifetime and usage.total_input_tokens >= _expired_min_tokens(cfg)
+        return None
+    return lifetime - usage.cache_age_seconds
 
 
 def _expiry_lifetime(usage: UsageReading, cfg: CacheGuardConfig) -> "tuple[float | None, str]":
@@ -859,6 +879,22 @@ class CacheGuard:
         if action == "warn" or not can_hold or default_warn:
             return usage, "notice", can_hold and default_warn
         return usage, "hold", False
+
+    def upcoming_expiry(self, ctx: EventContext) -> "tuple[UsageReading, float, float] | None":
+        """(reading, seconds left, notice lead) while a large cache is still alive.
+
+        None when there is nothing to warn about: the checks or the notice are
+        off, no large cache, a lifetime no longer than the lead, or expired.
+        """
+        lead = _notify_before_seconds(self.config)
+        entry = _effective_entry(_read_toggle_from_ctx(ctx, self.session_id))
+        if not lead or _expired_prompt_action(entry) is None:
+            return None
+        usage = self._read_usage(ctx, fresh=True)
+        left = seconds_until_expiry(usage, self.config)
+        if left is None or left <= 0 or _expiry_lifetime(usage, self.config)[0] <= lead:
+            return None
+        return usage, left, lead
 
     def _passes_held_text(self, ctx: EventContext, event: str, digest: str, usage: UsageReading) -> bool:
         """True when the user already chose to pay for this text in this expiry.
@@ -1066,6 +1102,10 @@ def _duration_words(seconds: float) -> str:
     return f"{hours} h {minutes} m" if hours and minutes else f"{hours} h" if hours else f"{minutes} m"
 
 
+def token_words(count: int) -> str:
+    return f"{round(count / 1000):,}k" if count >= 1000 else f"{count:,}"
+
+
 def _render_expired(
     usage: UsageReading,
     cfg: CacheGuardConfig,
@@ -1087,8 +1127,7 @@ def _render_expired(
     ago = _duration_words(max(0.0, (usage.cache_age_seconds or 0) - (lifetime or 0)))
     guessed = source == "default"
     assumed = f" (assuming a {_duration_words(lifetime or 0)} lifetime)" if guessed else ""
-    total = usage.total_input_tokens or 0
-    tokens = f"{round(total / 1000):,}k" if total >= 1000 else f"{total:,}"
+    tokens = token_words(usage.total_input_tokens or 0)
     # (label, commands, follow-up sentence). Commands sit alone on their lines.
     sections = [
         ("Cut the cost:", ["/clear"] if cli_type == "claude" else [],
@@ -1099,7 +1138,7 @@ def _render_expired(
     ]
     life = f"{_duration_words(lifetime)} " if lifetime and not guessed else ""
     floor = _expired_min_tokens(cfg)
-    floor_words = f"{round(floor / 1000):,}k" if floor >= 1000 else f"{floor:,}"
+    floor_words = token_words(floor)
     claude = cli_type == "claude"
     # Anthropic bills a cache write above the input price; OpenAI-backed
     # harnesses record no cache writes, so there it is the lost discount.
@@ -1280,7 +1319,7 @@ def _cmd_warn(rest: list, session_id: str) -> str:
 
 def _cmd_set(rest: list, session_id: str) -> str:
     """Data-driven: /ar:cache set <axis> <value>. Adding a settable axis = 1 row in _AXES."""
-    keys = ", ".join([*_AXES_SET_MAP, _EXPIRED_MIN_TOKENS_KEY])
+    keys = ", ".join([*_AXES_SET_MAP, _EXPIRED_MIN_TOKENS_KEY, _NOTIFY_BEFORE_KEY])
     if len(rest) < 2:
         return f"ar:cache set: usage `/ar:cache set <key> <value>`. Keys: {keys}"
     axis, value = rest[0].lower(), rest[1]
@@ -1292,6 +1331,12 @@ def _cmd_set(rest: list, session_id: str) -> str:
         if floor is PERMANENT:
             return f"ar:cache set {axis}: takes a token count such as 0, 100k or 200k."
         CacheGuardConfig.set_one(session_id, "expired_min_tokens", int(floor))
+        return f"ar:cache threshold updated: {axis} = {value}"
+    if axis == _NOTIFY_BEFORE_KEY:
+        lead = 0.0 if value.lower() in ("off", "0") else parse_duration(value)
+        if lead is None:
+            return f"ar:cache set {axis}: cannot parse duration {value!r}. Try 10m, 5m, or off."
+        CacheGuardConfig.set_one(session_id, "notify_before_seconds", lead)
         return f"ar:cache threshold updated: {axis} = {value}"
     ax = _AXES_SET_MAP.get(axis)
     if ax is None:
@@ -1410,6 +1455,10 @@ def _render_status(session_id: str, cli_type: str | None = None) -> str:
            if CONFIG["cache_guard_default_lifetime_seconds"] else "none (no check)"),
         "thresholds:",
     ]
+    lead = _notify_before_seconds(cfg)
+    lines.insert(2, "desktop notification before expiry: "
+                 + (f"{_duration_words(lead)} ahead, macOS and Linux" if lead and action else "off")
+                 + "  ← /ar:cache set notify-before <duration|off>")
     configured = False
     for ax in _AXES:
         t = getattr(cfg, ax.field, None)

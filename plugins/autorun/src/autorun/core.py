@@ -3495,6 +3495,9 @@ class AutorunDaemon:
     - atexit: Fallback cleanup for unexpected termination
     """
 
+    # cache_expiry_reminder.IdleSessions, made at the first hook.
+    _idle_sessions: Any = None
+
     def __init__(self, app: AutorunApp):
         """
         Initialize daemon with app and shared state.
@@ -3738,6 +3741,22 @@ class AutorunDaemon:
         tasks = TaskLifecycle(ctx=ctx).tasks
         return [tasks[task_id] for task_id in task_ids if task_id in tasks]
 
+    def _note_idle_session(self, ctx: EventContext) -> None:
+        """Track which sessions sit idle, for the notice before their cache expires."""
+        try:
+            if self._idle_sessions is None:
+                from .cache_expiry_reminder import IdleSessions
+
+                self._idle_sessions = IdleSessions()
+            is_command = (
+                ctx.event == "UserPromptSubmit"
+                and self.app._find_command((ctx.prompt or "").strip(), ctx.cli_type) is not None
+            )
+            self._idle_sessions.observe(ctx, is_command=is_command)
+        except Exception as exc:
+            # A reminder must never cost the hook its answer.
+            logger.warning("Idle session not tracked: %s", exc)
+
     def _pid_exists(self, pid: int) -> bool:
         """Check if process with given PID exists.
 
@@ -3903,6 +3922,7 @@ class AutorunDaemon:
                 )
             else:
                 response = await self._dispatch_with_timeout(ctx, cli_type)
+                self._note_idle_session(ctx)
             task_platform = platform_for(cli_type)
             if (
                 task_operations
@@ -4070,6 +4090,9 @@ class AutorunDaemon:
                 now = time.time()
                 # Recreate the disk reserve once space has returned.
                 await asyncio.get_running_loop().run_in_executor(None, disk_reserve_arm)
+                if self._idle_sessions is not None:
+                    await asyncio.get_running_loop().run_in_executor(
+                        None, self._idle_sessions.notify_due, self._pid_exists)
 
                 # Clean dead PIDs
                 dead = {pid for pid in self.active_pids if not self._pid_exists(pid)}

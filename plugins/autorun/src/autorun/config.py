@@ -950,6 +950,11 @@ CONFIG = {
     # expiry misses a week (1.85% of weekly usage) against 19.8 (2.22%) at
     # 100k, and let 0.39% of usage through unflagged against 0.03%.
     "cache_guard_expired_min_tokens": 200_000,
+    # A desktop notification comes this many seconds before a cache that size
+    # expires in an idle session, while compacting still reads it cheaply.
+    # A lifetime this short or shorter (the 5-minute one) gets none. 0 = off;
+    # `/ar:cache set notify-before <duration|off>` overrides it per session.
+    "cache_guard_notify_before_expiry_seconds": 600.0,
     # Unstored prompt-time action: "block" holds in the Claude Code terminal,
     # Claude desktop app and T3 Code. Other entrypoints and harnesses warn.
     # `/ar:cache on` opts a session into holding where supported; a guessed

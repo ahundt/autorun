@@ -14,7 +14,8 @@ a session's first git command, on every 50th after that, and again after a
 compaction. `/ar:git-commit-reminder off` stops it. `/ar:cache on` can now hold a
 prompt in Gemini CLI, Qwen Code, Antigravity and OpenCode, which could only warn.
 Warnings and task reminders that some coding CLIs dropped now reach the model,
-and the `/ar:cache` cost warning goes only to you.
+and the `/ar:cache` cost warning goes only to you. A desktop notification tells
+you to compact a large idle session shortly before its prompt cache expires.
 
 ### Upgrading from 1.0.0rc6
 
@@ -48,6 +49,15 @@ and the `/ar:cache` cost warning goes only to you.
    every 200 git commands. Each applies to the current session, or to every
    session with `--global`. The reminder itself now names the command. The model
    cannot run it, and it does not change which git commands are blocked.
+2. About 10 minutes before the prompt cache of an idle session with 200,000
+   tokens or more expires, a desktop notification on macOS, or on Linux with
+   `notify-send`, tells you to run `/compact` while that is still cheap. autorun
+   does not compact for you. `/ar:cache set notify-before 20m` changes the time
+   and `/ar:cache set notify-before off` stops it, in that session;
+   `/ar:cache global set notify-before off` covers every session without its own
+   setting. A 5-minute cache gets no notification. Details:
+   [cache.md, Before it
+   expires](https://github.com/ahundt/autorun/blob/main/plugins/autorun/commands/cache.md#before-it-expires).
 
 ### Changed
 

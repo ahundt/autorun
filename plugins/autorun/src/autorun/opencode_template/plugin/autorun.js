@@ -352,9 +352,12 @@ export const AutorunPlugin = async ({ serverUrl, directory, client }) => {
       }
       if (event?.type === "session.idle") {
         if (!properties.sessionID) return
+        // The reading the daemon times its notice before cache expiry by.
+        const usage = await lastResponseUsage(String(properties.sessionID))
         const response = await bridge.askDaemon({
           hook_event_name: "Stop",
           session_id: String(properties.sessionID),
+          ...(usage ? { last_response_usage: usage } : {}),
           cwd: String(directory ?? ""),
         })
         const reason = denialReason(response)

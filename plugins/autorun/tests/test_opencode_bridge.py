@@ -586,6 +586,19 @@ class TestDaemonSocketFrames:
 
     @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is required to run the shim")
     @unix_only
+    def test_the_idle_frame_carries_the_last_response_usage(self, tmp_path, short_socket_dir, monkeypatch):
+        """The daemon times its notification before cache expiry from this record."""
+        fixture = PLUGIN_ROOT / "tests" / "fixtures" / "cache_expiry" / "opencode_session_messages_idle_2h_250k_tokens.json"
+        monkeypatch.setenv("OPENCODE_MESSAGES_FIXTURE", str(fixture))
+        socket_path = short_socket_dir / "daemon.sock"
+        frames, thread = self._serve(socket_path, {"OpenCodeAttach": {}, "Stop": {}})
+        _run_shim(tmp_path, socket_path, "idle-usage")
+        thread.join(timeout=25)
+        assert frames[1]["hook_event_name"] == "Stop"
+        assert frames[1]["last_response_usage"]["tokens"] == json.loads(fixture.read_text())[1]["info"]["tokens"]
+
+    @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is required to run the shim")
+    @unix_only
     def test_root_user_reply_restores_awaiting_user_task(
         self, tmp_path, short_socket_dir, gate_env
     ):
@@ -1063,7 +1076,7 @@ if (process.argv[2].startsWith("prompt-")) {
   process.exit(0)
 }
 
-if (process.argv[2] === "idle") {
+if (process.argv[2] === "idle" || process.argv[2] === "idle-usage") {
   const hooks = await AutorunPlugin({ serverUrl: "http://127.0.0.1:1/", directory: process.cwd(), client })
   await hooks.event({ event: { type: "session.idle", properties: { sessionID: "idle-session" } } })
   console.log(JSON.stringify({ promptAsyncCalls, promptCalls, logCalls }))
