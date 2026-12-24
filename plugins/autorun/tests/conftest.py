@@ -826,10 +826,13 @@ def point_daemon_at(monkeypatch):
     def point(runtime: Path) -> Path:
         monkeypatch.setenv("AUTORUN_HOME", str(runtime))
         previous = ipc.AUTORUN_CONFIG_DIR
-        for module in (ipc, restart_daemon):
-            for name, value in list(vars(module).items()):
-                if isinstance(value, Path) and (value == previous or value.parent == previous):
-                    monkeypatch.setattr(module, name, runtime / value.relative_to(previous))
+        for name, value in list(vars(ipc).items()):
+            if isinstance(value, Path) and (value == previous or value.parent == previous):
+                monkeypatch.setattr(ipc, name, runtime / value.relative_to(previous))
+        # Taken from ipc as at import, not moved: when restart_daemon is first
+        # imported while a test patches ipc, it keeps that test's directory.
+        monkeypatch.setattr(restart_daemon, "LOCK_PATH", ipc.AUTORUN_LOCK_PATH)
+        monkeypatch.setattr(restart_daemon, "RESTART_LOCK_PATH", ipc.daemon_restart_lock_path())
         return runtime
 
     return point
