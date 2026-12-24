@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _MAX_SESSIONS = 512  # shortcut: least recently used dropped; raise if one daemon serves more
+# One conversation at a time per process, so a new one there replaces the last.
+_SINGLE_CONVERSATION_CLIS = frozenset({"claude", "pi", "prime"})
 _COMPACT_COMMANDS = {"gemini": "/compress", "qwen": "/compress"}
 
 
@@ -68,11 +70,9 @@ class IdleSessions:
                 self._keep_newest(self._idle, sid, ctx)
                 return
             self._idle.pop(sid, None)
-            if ctx.event == "SessionStart" and ctx.cli_type == "claude" and ctx.harness_pid:
-                # /clear and /resume change the conversation in the same
-                # process, and Claude Code sends autorun no SessionEnd.
+            if ctx.event == "SessionStart" and ctx.cli_type in _SINGLE_CONVERSATION_CLIS and ctx.harness_pid:
                 for other, old in list(self._idle.items()):
-                    if old.harness_pid == ctx.harness_pid and old.cli_type == "claude":
+                    if old.harness_pid == ctx.harness_pid and old.cli_type == ctx.cli_type:
                         del self._idle[other]
 
     @staticmethod

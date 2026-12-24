@@ -401,7 +401,7 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
         # that failure lets the command through, past the built-in blocks too.
         wrong = [key for key in ("name", "action", "redirect", "when", "event", "tool_matcher", "dedup_category")
                  if not isinstance(fm.get(key), (str, type(None)))]
-        if wrong or not isinstance(fm.get("conditions") or [], list):
+        if wrong or not isinstance(fm.get("conditions"), (list, type(None))):
             logger.warning(f"Skipping {md_file}: {', '.join(wrong) or 'conditions'} has the wrong type")
             continue
 
@@ -431,7 +431,7 @@ def load_all_integrations(cwd: str | None = None) -> list[Integration]:
                 event=fm.get("event") or "bash",
                 tool_matcher=fm.get("tool_matcher") or "Bash",
                 conditions=tuple(fm.get("conditions") or []),
-                name=fm.get("name", md_file.stem),
+                name=fm.get("name") or md_file.stem,
                 source="user",
                 dedup_category=fm.get("dedup_category") or None,
                 dedup_repeat_every_matches=Integration._dedup_repeat_every_matches_from_config(fm),

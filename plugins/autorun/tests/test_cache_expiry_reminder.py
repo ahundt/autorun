@@ -145,15 +145,17 @@ def test_activity_ends_the_wait(desk, event, fields):
 
 
 def test_a_command_answered_without_the_model_does_not_end_the_wait(desk):
-    desk.go_idle(cli_type="codex")
-    desk.hook("UserPromptSubmit", prompt="ar:status", cli_type="codex")
+    desk.go_idle(cli_type="pi")
+    desk.hook("UserPromptSubmit", prompt="/ar:status", cli_type="pi")
     assert desk.tick_at(21) == 1
 
 
 @pytest.mark.parametrize("cli_type, prompt", [
     ("claude", "/ar:go refactor the parser"),
     ("claude", "/ar:status"),
-    ("codex", "ar:go refactor the parser"),
+    ("pi", "/ar:go refactor the parser"),
+    ("codex", "ar:status"),
+    ("opencode", "/ar-status"),
 ])
 def test_a_command_the_model_answers_ends_the_wait(desk, cli_type, prompt):
     desk.go_idle(cli_type=cli_type)
@@ -200,10 +202,10 @@ def test_a_subagents_event_does_not_end_the_wait(desk):
     assert desk.tick_at(21) == 1
 
 
-@pytest.mark.parametrize("source", ["clear", "resume"])
-def test_switching_conversations_ends_the_wait_of_the_one_left(desk, source):
-    desk.go_idle()
-    desk.hook("SessionStart", session_id="another", source=source)
+@pytest.mark.parametrize("cli_type, source", [("claude", "clear"), ("claude", "resume"), ("pi", "new")])
+def test_switching_conversations_ends_the_wait_of_the_one_left(desk, cli_type, source):
+    desk.go_idle(cli_type=cli_type)
+    desk.hook("SessionStart", session_id="another", source=source, cli_type=cli_type)
     assert desk.tick_at(21) == 0
 
 

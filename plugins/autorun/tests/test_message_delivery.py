@@ -630,7 +630,7 @@ def test_a_users_own_block_is_not_repeated_by_the_built_in_one():
     "pattern: [curl, wget]", "patterns: curl", "pattern: 7", "patterns: [curl, 7]", "patterns: {curl: 1}",
     *(f"pattern: rm\n{key}: [Bash]" for key in (
         "tool_matcher", "event", "when", "redirect", "dedup_category", "name")),
-    "pattern: rm\nconditions: 7", "pattern: rm\nconditions: [7]", "pattern: rm\ntool_matcher:", "pattern: rm\nevent:",
+    "pattern: rm\nconditions: 7", "pattern: rm\nconditions: false", "pattern: rm\nname:", "pattern: rm\nconditions: [7]", "pattern: rm\ntool_matcher:", "pattern: rm\nevent:",
 ])
 def test_no_spelling_of_a_rule_files_pattern_turns_the_guards_off(tmp_path, header):
     (tmp_path / ".git").mkdir()

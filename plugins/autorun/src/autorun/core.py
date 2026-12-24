@@ -3754,8 +3754,8 @@ class AutorunDaemon:
             )
             self._idle_sessions.observe(
                 ctx,
-                # Claude Code sends every slash command to the model; a Stop follows.
-                starts_no_turn=match is not None and not match.starts_agent_turn and ctx.cli_type != "claude",
+                # Every other harness also sends the command to the model; a Stop follows.
+                starts_no_turn=match is not None and not match.starts_agent_turn and ctx.cli_type in ("pi", "prime"),
                 still_working=ctx.fully_idle is False
                 or (response or {}).get("decision") in ("block", "deny", "continue"),
             )
