@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "pdf-extractor",
-  "version": "1.0.0rc6",
+  "version": "1.0.0rc7",
   "description": "PDF data extraction with multi-backend support",
   "author": {
     "name": "Andrew Hundt",

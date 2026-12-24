@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions are the plugin versions in `.claude-plugin/marketplace.json`; the
 marketplace itself carries a separate `version` field.
 
-## [Unreleased]
+## [1.0.0rc7] - 2026-12-24
 
 The git commit reminder, which printed on nearly every git command, now shows on
 a session's first git command, on every 50th after that, and again after a
