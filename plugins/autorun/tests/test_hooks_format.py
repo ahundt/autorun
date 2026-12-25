@@ -708,29 +708,24 @@ class TestCacheCleanup:
     @pytest.mark.skipif(not live_install_checks_enabled(), reason=LIVE_INSTALL_CHECKS_SKIP)
     def test_claude_cache_only_has_claude_hooks(self):
         """Cache must hold hooks/hooks.json with Claude events, no Gemini files."""
-        cache_hooks_dir = real_home() / ".claude" / "plugins" / "cache" / "autorun" / "ar"
-        if not cache_hooks_dir.exists():
+        # Claude records the copy it installed. Older version directories stay in the
+        # cache, so the highest version number there is not always the one in use.
+        registry = real_home() / ".claude" / "plugins" / "installed_plugins.json"
+        plugins = json.loads(registry.read_text(encoding="utf-8"))["plugins"] if registry.exists() else {}
+        installs = plugins.get("ar@autorun")
+        if not installs:
             live_install_missing(
                 "The Claude plugin cache",
                 "uv run --project plugins/autorun python -m autorun --install ar --force --claude",
             )
-        version_dirs = [d for d in cache_hooks_dir.iterdir() if d.is_dir()]
-        if not version_dirs:
-            pytest.skip("No version directories in cache")
-        # Semver-aware sort: split on '.' and compare as integers.
-        def _semver_key(p: Path):
-            try:
-                return tuple(int(x) for x in p.name.split("."))
-            except ValueError:
-                return (0,)
-        latest = max(version_dirs, key=_semver_key)
-        hooks_json = latest / "hooks" / "hooks.json"
+        installed = Path(installs[0]["installPath"])
+        hooks_json = installed / "hooks" / "hooks.json"
         assert hooks_json.exists(), (
             f"Claude cache missing hooks/hooks.json at {hooks_json}. "
             "Plugin hooks will not load without it."
         )
         # No leftover claude-hooks.json (pre-refactor name) or file with Gemini events.
-        legacy = latest / "hooks" / "claude-hooks.json"
+        legacy = installed / "hooks" / "claude-hooks.json"
         assert not legacy.exists(), (
             f"Stale claude-hooks.json at {legacy}; should have been renamed to hooks.json "
             "by the bug #24115 split refactor."
@@ -743,42 +738,6 @@ class TestCacheCleanup:
             f"Claude cache hooks.json contains Gemini events: {contamination}. "
             "This is the root cause of bug #24115 invalid_key failures."
         )
-
-
-class TestSemverSortInCacheTest:
-    """Verify the semver sort fix in test_claude_cache_has_no_gemini_hooks."""
-
-    def test_semver_key_sorts_correctly(self):
-        """0.10.1 must sort AFTER 0.9.0 (not lexicographically before)."""
-        from pathlib import PurePosixPath
-
-        def _semver_key(p):
-            try:
-                return tuple(int(x) for x in p.name.split("."))
-            except ValueError:
-                return (0,)
-
-        paths = [PurePosixPath("0.9.0"), PurePosixPath("0.10.1"), PurePosixPath("0.2.0")]
-        result = max(paths, key=_semver_key)
-        assert result.name == "0.10.1", f"Expected 0.10.1 as latest, got {result.name}"
-
-        # Verify lexicographic sort would get it WRONG
-        lex_sorted = sorted(paths)
-        assert lex_sorted[-1].name != "0.10.1", "Lexicographic sort should NOT work for semver"
-
-    def test_semver_key_handles_non_numeric(self):
-        """Non-numeric version dirs should not crash the sort."""
-        from pathlib import PurePosixPath
-
-        def _semver_key(p):
-            try:
-                return tuple(int(x) for x in p.name.split("."))
-            except ValueError:
-                return (0,)
-
-        paths = [PurePosixPath("latest"), PurePosixPath("0.10.1"), PurePosixPath("0.9.0")]
-        result = max(paths, key=_semver_key)
-        assert result.name == "0.10.1"
 
 
 if __name__ == "__main__":
